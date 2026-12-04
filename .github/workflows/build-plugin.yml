@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14          # Apple Silicon runner，可编译真机 arm64 iOS
+    runs-on: macos-latest      # 使用当前最新 macOS runner（避免旧标签被弃用导致 job 取消）
     timeout-minutes: 45
 
     steps:
