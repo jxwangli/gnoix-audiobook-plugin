@@ -150,3 +150,5 @@ AudioBookPlugin/
 | `render` / `sniff`（WebView 脚本/嗅探） | `WebViewSniffer`（WKWebView + 请求 hook） | ✅ |
 | `getStrings`（并发请求） | `SSTSHostBridge` | ✅ |
 | `aesEcbDecrypt` | `SSTSHostBridge`（CommonCrypto） | ✅ |
+
+<!-- CI 触发: 2026-12-04T11:40:24Z -->
