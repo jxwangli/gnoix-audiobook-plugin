@@ -1,0 +1,17 @@
+name: 诊断 Actions 可用性
+
+# 临时诊断 workflow：用 Ubuntu runner 跑一个 echo。
+# 若它能成功而编译 workflow 仍被取消 → 说明是 macOS runner 额度问题。
+# 诊断完成后会删除本文件。
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 测试 runner 是否可用
+        run: echo "UBUNTU_RUNNER_OK $(date -u +%FT%TZ)"
