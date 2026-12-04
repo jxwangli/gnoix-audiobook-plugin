@@ -185,7 +185,7 @@ public final class SstsJSEngine: @unchecked Sendable {
         var result: JSValue?
         jsQueue.sync {
             guard let fn = source.scriptObject.objectForKeyedSubscript(method), !fn.isUndefined else { return }
-            guard let ctx = self.context else { return }
+            let ctx = self.context
             // 关键：必须用 Function.prototype.apply 把 this 绑定到源对象本身。
             // 直接 fn.call(withArguments:) 时 this 是全局对象，书源里的
             // this.url / this.fromLrts / this.host 等会失效，导致搜索/播放取不到数据。
@@ -265,13 +265,13 @@ public final class SstsJSEngine: @unchecked Sendable {
             return SstsAudioInfo(url: episodeUrl, headers: nil)
         }
         if v.isString {
-            let url = v.toString()
+            let url = v.toString() ?? ""
             return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url,
                                  headers: headers(from: audioHeaders(source, audioUrl: url)))
         }
         if v.isObject {
             var url = v.objectForKeyedSubscript("url")?.toString() ?? ""
-            var headersDict = v.objectForKeyedSubscript("headers").flatMap { parseHeaders($0) }
+            var headersDict = v.objectForKeyedSubscript("headers").flatMap { [weak self] in self?.parseHeaders($0) ?? nil }
             if headersDict == nil {
                 headersDict = audioHeaders(source, audioUrl: url)
             }
