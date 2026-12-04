@@ -1,5 +1,6 @@
 import Foundation
 import ZIPFoundation
+import GnoixPluginKit
 
 /// ssts ZIP 插件包结构：
 /// MySources.zip

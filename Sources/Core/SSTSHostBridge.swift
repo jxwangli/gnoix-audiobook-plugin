@@ -2,6 +2,7 @@ import Foundation
 import JavaScriptCore
 import SwiftSoup
 import CommonCrypto
+import GnoixPluginKit
 
 /// ssts 宿主能力兼容层：实现 this.host.* 的全部方法。
 /// ssts 的 API 大多是同步阻塞式的（getString(url) 直接返回字符串），

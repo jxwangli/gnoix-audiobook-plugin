@@ -2,6 +2,7 @@ import Foundation
 import JavaScriptCore
 import ZIPFoundation
 import CommonCrypto
+import GnoixPluginKit
 
 /// JSValue 的类型别名——隔离 JavaScriptCore 的 Sendable 警告，
 /// 并保证所有 JS 对象只在 jsQueue 上访问（同一 serial queue = 线程安全）。
