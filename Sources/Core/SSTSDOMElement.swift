@@ -30,7 +30,7 @@ public final class SSTSDOMElement: @unchecked Sendable {
             let kids = (try? el.select(selector).array()) ?? []
             let arr = JSValue(newArrayIn: context)!
             for (i, kid) in kids.enumerated() {
-                arr.setObject(SSTSDOMElement(element: kid, baseURL: self.baseURL, context: context).asJSValue(), atIndex: i)
+                arr.setObject(SSTSDOMElement(element: kid, baseURL: self.baseURL, context: context).asJSValue(), atIndexedSubscript: i)
             }
             return arr
         }
@@ -49,32 +49,41 @@ public final class SSTSDOMElement: @unchecked Sendable {
         obj.setObject(exists, forKeyedSubscript: "exists" as NSString)
 
         let text: @convention(block) () -> String = { [weak self] in
-            self?.element?.text().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let el = self?.element else { return "" }
+            return ((try? el.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         obj.setObject(text, forKeyedSubscript: "text" as NSString)
 
         let ownText: @convention(block) () -> String = { [weak self] in
-            self?.element?.ownText().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let el = self?.element else { return "" }
+            return ((try? el.ownText()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         obj.setObject(ownText, forKeyedSubscript: "ownText" as NSString)
 
         let attr: @convention(block) (String) -> String = { [weak self] name in
-            self?.element?.attr(name) ?? ""
+            guard let el = self?.element else { return "" }
+            return (try? el.attr(name)) ?? ""
         }
         obj.setObject(attr, forKeyedSubscript: "attr" as NSString)
 
         let absUrl: @convention(block) (String) -> String = { [weak self] name in
             guard let self, let el = self.element else { return "" }
-            let raw = el.attr(name)
+            let raw = (try? el.attr(name)) ?? ""
             if raw.isEmpty { return "" }
             return SSTSDOMElement.absolute(raw, base: self.baseURL)
         }
         obj.setObject(absUrl, forKeyedSubscript: "absUrl" as NSString)
 
-        let html: @convention(block) () -> String = { [weak self] in self?.element?.html() ?? "" }
+        let html: @convention(block) () -> String = { [weak self] in
+            guard let el = self?.element else { return "" }
+            return (try? el.html()) ?? ""
+        }
         obj.setObject(html, forKeyedSubscript: "html" as NSString)
 
-        let outerHtml: @convention(block) () -> String = { [weak self] in self?.element?.outerHtml() ?? "" }
+        let outerHtml: @convention(block) () -> String = { [weak self] in
+            guard let el = self?.element else { return "" }
+            return (try? el.outerHtml()) ?? ""
+        }
         obj.setObject(outerHtml, forKeyedSubscript: "outerHtml" as NSString)
 
         let tag: @convention(block) () -> String = { [weak self] in self?.element?.tagName() ?? "" }
@@ -90,7 +99,7 @@ public final class SSTSDOMElement: @unchecked Sendable {
             let kids = el.children().array()
             let arr = JSValue(newArrayIn: context)!
             for (i, kid) in kids.enumerated() {
-                arr.setObject(SSTSDOMElement(element: kid, baseURL: self.baseURL, context: context).asJSValue(), atIndex: i)
+                arr.setObject(SSTSDOMElement(element: kid, baseURL: self.baseURL, context: context).asJSValue(), atIndexedSubscript: i)
             }
             return arr
         }

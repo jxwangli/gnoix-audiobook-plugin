@@ -159,8 +159,7 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
                 let text = (value as? String) ?? ""
                 if let parse, !parse.isUndefined && !parse.isNull {
                     if let out = parse.call(withArguments: [text]), !out.isUndefined && !out.isNull {
-                        let s = out.toString()
-                        if !s.isEmpty { return s }
+                        if let s = out.toString(), !s.isEmpty { return s }
                     }
                 } else if !text.isEmpty {
                     return text

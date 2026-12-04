@@ -1,6 +1,7 @@
 import Foundation
 import JavaScriptCore
 import ZIPFoundation
+import SwiftSoup
 import CommonCrypto
 import GnoixPluginKit
 
@@ -248,7 +249,12 @@ public final class SstsJSEngine: @unchecked Sendable {
     func audioHeaders(_ source: SstsSource, audioUrl: String) -> [String: String]? {
         guard let v = invoke(source, method: "audioHeaders", args: [audioUrl]), !v.isNull, !v.isUndefined,
               let dict = v.toDictionary() else { return nil }
-        return dict.compactMapValues { $0 as? String }
+        var result: [String: String] = [:]
+        for (key, value) in dict {
+            guard let k = key as? String, let s = value as? String else { continue }
+            result[k] = s
+        }
+        return result
     }
 
     private func parseBooks(_ value: JSValue?) -> [SstsBook] {

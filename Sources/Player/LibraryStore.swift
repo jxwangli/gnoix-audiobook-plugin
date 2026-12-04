@@ -45,7 +45,7 @@ public final class LibraryStore: ObservableObject {
 
     private func save() {
         guard let fileURL, let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: fileURL, atomically: true)
+        try? data.write(to: fileURL, options: .atomic)
     }
 
     public func addOrUpdate(sourceID: String, book: SstsBook, episodes: [SstsEpisode]) {

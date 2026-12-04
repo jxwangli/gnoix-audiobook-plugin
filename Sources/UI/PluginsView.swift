@@ -33,7 +33,10 @@ struct PluginsView: View {
                                 Text("v\(plugin.version)").font(.caption).foregroundColor(.secondary)
                             }
                             if !plugin.pluginDescription.isEmpty {
-                                Text(plugin.pluginDescription).font(.caption).foregroundColor(.secondary)
+                                let desc = plugin.pluginDescription
+                                Text(desc)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
                             }
                             Text("文件：\(plugin.fileName)").font(.caption2).foregroundColor(.tertiaryLabel)
                         }

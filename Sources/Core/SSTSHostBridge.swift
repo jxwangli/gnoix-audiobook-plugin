@@ -353,8 +353,8 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
             }
             group.wait()
             for (i, text) in texts.enumerated() {
-                if let text { result.setObject(text, atIndex: i) }
-                else { result.setObject(JSValue(nullIn: ctx)!, atIndex: i) }
+                if let text { result.setObject(text, atIndexedSubscript: i) }
+                else { result.setObject(JSValue(nullIn: ctx)!, atIndexedSubscript: i) }
             }
             return result
         }
@@ -435,7 +435,7 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
     }
 
     private func raiseJS(_ message: String, status: Int) {
-        let ctx = context ?? JSContext()
+        guard let ctx = context else { return }
         let err = JSValue(newObjectIn: ctx)!
         err.setObject(message, forKeyedSubscript: "message" as NSString)
         err.setObject(status, forKeyedSubscript: "status" as NSString)

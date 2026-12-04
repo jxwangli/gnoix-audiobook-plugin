@@ -62,10 +62,8 @@ public final class SourceRegistry: ObservableObject {
         self.preferences = preferences
         self.logger = logger
         self.metadataURL = dataDirectory.appendingPathComponent("installed_plugins.json")
-        if let pluginsDirectory, let cacheDirectory {
-            try? FileManager.default.createDirectory(at: pluginsDirectory, withIntermediateDirectories: true)
-            try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        }
+        try? FileManager.default.createDirectory(at: self.pluginsDirectory!, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: self.cacheDirectory!, withIntermediateDirectories: true)
         loadMetadata()
         rebuildEngines()
         let disabled = preferences.string(forKey: "audiobook.disabledSources") ?? ""
@@ -83,7 +81,7 @@ public final class SourceRegistry: ObservableObject {
 
     private func saveMetadata() {
         guard let metadataURL, let data = try? JSONEncoder().encode(installed) else { return }
-        try? data.write(to: metadataURL, atomically: true)
+        try? data.write(to: metadataURL, options: .atomic)
     }
 
     private func rebuildEngines() {
