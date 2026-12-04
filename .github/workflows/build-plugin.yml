@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest      # 使用当前最新 macOS runner（避免旧标签被弃用导致 job 取消）
+    runs-on: macos-13          # Intel runner：排队比 ARM 的 macos-latest 短，交叉编译 arm64 iOS 完全支持
     timeout-minutes: 45
 
     steps:
