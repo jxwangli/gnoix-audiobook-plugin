@@ -140,7 +140,7 @@ private struct PluginRow: View {
             }
             Text("文件：\(plugin.fileName)")
                 .font(.caption2)
-                .foregroundColor(.tertiaryLabel)
+                .foregroundColor(.secondary)
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
