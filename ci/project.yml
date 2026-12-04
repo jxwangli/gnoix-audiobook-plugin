@@ -34,6 +34,10 @@ targets:
       # 链接宿主 SDK：embed:false 保证不打包进插件，运行时复用宿主已加载的那份
       - framework: frameworks/GnoixPluginKit.framework
         embed: false
+      # GnoixPluginKit 的 swiftinterface 传递引用 Kingfisher，编译期必须能解析该 module。
+      # 用 Gnoix 同源编译的 Kingfisher.framework（ABI 一致），同样不打包进插件。
+      - framework: frameworks/Kingfisher.framework
+        embed: false
       - package: SwiftSoup
       - package: ZIPFoundation
       - sdk: JavaScriptCore.framework

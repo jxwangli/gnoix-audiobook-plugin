@@ -73,6 +73,16 @@ jobs:
           cp -R "$FW" AudioBookPlugin/ci/frameworks/
           echo "✅ GnoixPluginKit.framework 已就绪：$FW"
 
+          # GnoixPluginKit 的 swiftinterface 传递引用 Kingfisher 模块，
+          # 编译插件时必须能解析它。用与 Gnoix 同源编译的 Kingfisher.framework 保证 ABI 一致。
+          KF=$(find ./DerivedData/Build/Products -type d -name 'Kingfisher.framework' | head -1)
+          if [ -z "$KF" ]; then
+            echo "❌ 未找到 Kingfisher.framework（GnoixPluginKit 的传递依赖）"
+            exit 1
+          fi
+          cp -R "$KF" AudioBookPlugin/ci/frameworks/
+          echo "✅ Kingfisher.framework 已就绪：$KF"
+
       - name: 生成插件 Xcode 工程
         working-directory: AudioBookPlugin/ci
         run: xcodegen generate --spec project.yml
