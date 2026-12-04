@@ -1,0 +1,212 @@
+import Foundation
+import WebKit
+import JavaScriptCore
+
+/// WKWebView 驱动的 render / sniff。
+///
+/// 难点：ssts 的 host.render/sniff 是【同步阻塞】语义（JS 里 `var url = host.sniff(...)` 直接拿结果），
+/// 而 WKWebView 的加载与脚本执行是【异步回调】。本类用 DispatchSemaphore 把异步流程转同步，
+/// 运行于 SSTSHostBridge 的 jsQueue 后台线程，因此不会卡住 UI（主线程仍正常处理 WKWebView 回调）。
+///
+/// 约束：不要在「主线程正持有 jsQueue.sync」时调用本类（会造成 main.sync 死锁）。
+/// ssts 的 render/sniff 只在源脚本的 audio() 内使用，且 audio() 经 UI 的 Task.detached 调用，
+/// 主线程当时是空闲的，满足此约束。
+public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigationDelegate, @unchecked Sendable {
+
+    public static let shared = WebViewSniffer()
+
+    private var webView: WKWebView?
+    private let candidatesLock = NSLock()
+    private var candidates: [String] = []
+    // 复用 semaphore，调用前 drain 掉上次可能滞留的 signal
+    private let navSema = DispatchSemaphore(value: 0)
+    private let evalSema = DispatchSemaphore(value: 0)
+    private var evalResult: Any?
+    private let handlerName = "sstsSniffer"
+
+    private override init() { super.init() }
+
+    // MARK: - WebView 生命周期（必须在主线程创建）
+
+    private func ensureWebView() -> WKWebView {
+        if Thread.isMainThread { return createIfNeeded() }
+        var result: WKWebView!
+        DispatchQueue.main.sync { result = self.createIfNeeded() }
+        return result
+    }
+
+    private func createIfNeeded() -> WKWebView {
+        if let webView { return webView }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let cc = WKUserContentController()
+        cc.add(self, name: handlerName)
+
+        // 在文档开始时注入请求 hook：捕获 XHR / fetch / <audio|video src> / window.open 等地址。
+        let hook = """
+        (function () {
+          function post(u) {
+            try { window.webkit.messageHandlers.\(handlerName).postMessage(String(u)); } catch (e) {}
+          }
+          var _open = XMLHttpRequest.prototype.open;
+          XMLHttpRequest.prototype.open = function (m, u) { post(u); return _open.apply(this, arguments); };
+          var _send = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.send = function (b) { if (this.responseURL) post(this.responseURL); return _send.apply(this, arguments); };
+          if (window.fetch) {
+            var _fetch = window.fetch;
+            window.fetch = function (u, o) { post(u); return _fetch.apply(this, arguments); };
+          }
+          var _setAttr = Element.prototype.setAttribute;
+          Element.prototype.setAttribute = function (n, v) {
+            if ((n === 'src' || n === 'href') && /\\.(mp3|m4a|aac|wav|m3u8|flac)(\\?|$)/i.test(v || '')) post(v);
+            return _setAttr.apply(this, arguments);
+          };
+          document.addEventListener('DOMContentLoaded', function () {
+            var media = document.querySelectorAll('audio[src], video[src], source[src]');
+            for (var i = 0; i < media.length; i++) post(media[i].getAttribute('src'));
+          });
+        })();
+        """
+        cc.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+
+        // 自动点播放按钮的脚本（在文档结束时注入，sniff 时还会再触发一次）
+        let autoplay = """
+        (function () {
+          function clickAll() {
+            var sels = ['video', 'audio', '.play', '#play', '.play-btn', '.player-play', '[class*=play]', '[id*=play]'];
+            for (var i = 0; i < sels.length; i++) {
+              var els = document.querySelectorAll(sels[i]);
+              for (var j = 0; j < els.length; j++) { try { els[j].click(); } catch (e) {} }
+            }
+          }
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', clickAll);
+          else clickAll();
+        })();
+        """
+        cc.addUserScript(WKUserScript(source: autoplay, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+
+        config.userContentController = cc
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.isHidden = true
+        webView = web
+        return web
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    public func userContentController(_ userContentController: WKUserContentController,
+                                      didReceive message: WKScriptMessage) {
+        guard message.name == handlerName, let url = message.body as? String, !url.isEmpty else { return }
+        candidatesLock.lock()
+        candidates.append(url)
+        candidatesLock.unlock()
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { navSema.signal() }
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { navSema.signal() }
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { navSema.signal() }
+
+    // MARK: - 基础操作
+
+    private func drain(_ sema: DispatchSemaphore) {
+        while sema.wait(timeout: .now()) == .success {}
+    }
+
+    /// 同步加载页面（超时返回 false）
+    private func load(_ url: String, desktop: Bool, timeout: TimeInterval) -> Bool {
+        let web = ensureWebView()
+        guard let u = URL(string: url) else { return false }
+        // 桌面 UA：WKWebView 默认移动版 UA。需要桌面版的少数源可在自定义 script 里处理，
+        // 或通过 WKWebViewConfiguration.applicationNameForUserAgent 全局设置（见 README 已知限制）。
+        _ = desktop
+        candidatesLock.lock(); candidates.removeAll(); candidatesLock.unlock()
+        drain(navSema)
+        var req = URLRequest(url: u)
+        req.timeoutInterval = timeout
+        DispatchQueue.main.async { web.load(req) }
+        return navSema.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// 同步执行 JS 并返回结果
+    private func evaluate(_ js: String, timeout: TimeInterval) -> Any? {
+        let web = ensureWebView()
+        drain(evalSema)
+        evalResult = nil
+        DispatchQueue.main.async {
+            web.evaluateJavaScript(js) { [weak self] result, _ in
+                self?.evalResult = result
+                self?.evalSema.signal()
+            }
+        }
+        _ = evalSema.wait(timeout: .now() + timeout)
+        return evalResult
+    }
+
+    // MARK: - render：反复执行 script，直到 parse 返回非空
+
+    /// - Parameters:
+    ///   - scriptJS: 每次执行的 JS（默认返回整页 HTML）
+    ///   - parseJS: 处理 script 结果的 JS 函数（JSValue），返回 null 表示继续等待
+    public func render(url: String, desktop: Bool, scriptJS: String?, parse: JSValue?, timeout: TimeInterval) -> String {
+        guard load(url, desktop: desktop, timeout: timeout) else { return "" }
+        let script = scriptJS ?? "document.documentElement.outerHTML"
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let value = evaluate(script, timeout: min(3, timeout)) {
+                let text = (value as? String) ?? ""
+                if let parse, !parse.isUndefined && !parse.isNull {
+                    if let out = parse.call(withArguments: [text]), !out.isUndefined && !out.isNull {
+                        let s = out.toString()
+                        if !s.isEmpty { return s }
+                    }
+                } else if !text.isEmpty {
+                    return text
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return ""
+    }
+
+    // MARK: - sniff：捕获页面网络请求，validate 判定哪个是音频
+
+    /// - Parameters:
+    ///   - validateJS: 判定候选地址的 JS 函数（JSValue）；nil 时按扩展名默认判定
+    ///   - scriptJS: 可选的触发播放脚本
+    public func sniff(url: String, desktop: Bool, validate: JSValue?, scriptJS: String?, timeout: TimeInterval) -> String {
+        guard load(url, desktop: desktop, timeout: timeout) else { return "" }
+        if let scriptJS, !scriptJS.isEmpty {
+            _ = evaluate(scriptJS, timeout: min(3, timeout))
+        } else {
+            // 再点一次播放（有些站点是异步渲染的）
+            _ = evaluate("(function(){var e=document.querySelectorAll('audio,video,[class*=play],[id*=play]');for(var i=0;i<e.length;i++){try{e[i].click()}catch(x){}}return true})()", timeout: min(3, timeout))
+        }
+
+        let deadline = Date().addingTimeInterval(min(timeout, 10))
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            let snapshot: [String]
+            candidatesLock.lock(); snapshot = candidates; candidatesLock.unlock()
+            for candidate in snapshot {
+                if let validate, !validate.isUndefined && !validate.isNull {
+                    if let ok = validate.call(withArguments: [candidate]), !ok.isUndefined && !ok.isNull, ok.toBool() {
+                        return candidate
+                    }
+                } else if Self.looksLikeMedia(candidate) {
+                    return candidate
+                }
+            }
+        }
+        return ""
+    }
+
+    /// 默认音频判定：按扩展名 / m3u8 特征
+    public static func looksLikeMedia(_ url: String) -> Bool {
+        let lower = url.lowercased()
+        let cleaned = lower.components(separatedBy: "?").first ?? lower
+        return [".mp3", ".m4a", ".aac", ".wav", ".flac", ".m3u8", ".ogg", ".opus"].contains { cleaned.hasSuffix($0) }
+    }
+}

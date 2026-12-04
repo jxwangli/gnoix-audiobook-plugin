@@ -1,0 +1,7 @@
+{
+  "name": "AudioBookDemo",
+  "version": "1.0.0",
+  "author": "Gnoix 听书插件示例",
+  "description": "最小示例源：验证导入 → 注册 → 搜索 → 章节 → 播放链路",
+  "scripts": ["demo.js"]
+}

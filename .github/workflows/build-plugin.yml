@@ -1,0 +1,102 @@
+name: 编译听书插件 .gnoixplugin
+
+# 触发方式：
+# 1. push 任意分支自动编译
+# 2. 在 Actions 页面手动点 "Run workflow"
+# 产物在每次运行的 Artifacts 里下载，名为 AudioBookPlugin.gnoixplugin.zip
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14          # Apple Silicon runner，可编译真机 arm64 iOS
+    timeout-minutes: 45
+
+    steps:
+      - name: 检出插件源码
+        uses: actions/checkout@v4
+        with:
+          path: AudioBookPlugin
+
+      - name: 选择 Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: 安装 xcodegen 与 CocoaPods
+        run: |
+          brew install xcodegen
+          # Gnoix 用 CocoaPods 管理 Kingfisher 等依赖
+          sudo gem install cocoapods --no-document
+
+      - name: 克隆 Gnoix 宿主源码（提供 GnoixPluginKit 契约 framework）
+        run: |
+          git clone --depth 1 https://github.com/oilycn/Gnoix.git Gnoix
+          echo "Gnoix 版本：$(git -C Gnoix rev-parse --short HEAD)"
+
+      - name: 安装 Gnoix 依赖（pod install）
+        working-directory: Gnoix
+        run: |
+          # 先尝试常规安装；spec 仓库过旧时再更新，规避网络抖动
+          pod install || pod install --repo-update
+
+      - name: 编译 GnoixPluginKit.framework
+        run: |
+          mkdir -p AudioBookPlugin/ci/frameworks
+          xcodebuild \
+            -workspace Gnoix/Gnoix.xcworkspace \
+            -scheme GnoixPluginKit \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ./DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            build
+          # 拷贝编译产物到插件工程期望位置
+          FW=$(find ./DerivedData -type d -name 'GnoixPluginKit.framework' | head -1)
+          if [ -z "$FW" ]; then
+            echo "❌ 未找到 GnoixPluginKit.framework 编译产物"
+            exit 1
+          fi
+          cp -R "$FW" AudioBookPlugin/ci/frameworks/
+          echo "✅ GnoixPluginKit.framework 已就绪：$FW"
+
+      - name: 生成插件 Xcode 工程
+        working-directory: AudioBookPlugin/ci
+        run: xcodegen generate --spec project.yml
+
+      - name: 编译 AudioBookPlugin.framework
+        run: |
+          xcodebuild \
+            -project AudioBookPlugin/ci/AudioBookPlugin.xcodeproj \
+            -scheme AudioBookPlugin \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ./PluginDerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            clean build
+          FW=$(find ./PluginDerivedData -type d -name 'AudioBookPlugin.framework' | head -1)
+          if [ -z "$FW" ]; then
+            echo "❌ 未找到 AudioBookPlugin.framework 编译产物"
+            exit 1
+          fi
+          echo "✅ AudioBookPlugin.framework 已就绪：$FW"
+          echo "PLUGIN_FW=$FW" >> $GITHUB_ENV
+
+      - name: 组装 .gnoixplugin 包
+        run: |
+          bash AudioBookPlugin/ci/pack.sh "$PLUGIN_FW" AudioBookPlugin/ci/out
+
+      - name: 上传插件包
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioBookPlugin.gnoixplugin
+          path: AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin
+          if-no-files-found: error

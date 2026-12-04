@@ -1,0 +1,75 @@
+import SwiftUI
+import GnoixPluginKit
+
+/// 听书模块：对齐 ssts 的四页结构（书架 / 发现 / 播放 / 插件）。
+@MainActor
+public final class AudioBookModule: GnoixModule {
+    public static let moduleID = "audiobook"
+
+    public static var descriptor: GnoixModuleDescriptor {
+        GnoixModuleDescriptor(
+            id: moduleID,
+            title: "听书",
+            iconSystemName: "headphones",
+            order: 45,
+            version: "1.0.0"
+        )
+    }
+
+    /// 声明所需能力：后台音频 + 较大缓存（对齐 ssts 的后台播放与预缓存）
+    public static var capabilities: Set<GnoixCapability> { [.backgroundAudio, .largeCache] }
+
+    private var context: GnoixModuleContext?
+    public init() {}
+
+    public func makeRootView(context: GnoixModuleContext) -> AnyView {
+        self.context = context
+        return AnyView(AudioBookRootView(context: context))
+    }
+
+    public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
+        AnyView(AudioBookSettingsView())
+    }
+
+    public func moduleDidActivate() {
+        context?.logger.log("听书模块已激活", level: .info, tag: "听书")
+        GnoixRouterAccess.router?.contentDidLoad(moduleID: Self.moduleID)
+    }
+
+    public func moduleDidDeactivate() {
+        // 播放器继续后台播放，不暂停（对齐 ssts 后台播放语义）
+    }
+
+    public func moduleWillUnload() {
+        AudioPlayerManager.shared.saveProgress()
+    }
+}
+
+/// 模块提供的环境对象：注册表 + 书架 + 播放器
+@MainActor
+final class AudioBookEnvironmentProvider: NSObject, GnoixModuleEnvironmentProviding {
+    static let shared = AudioBookEnvironmentProvider()
+
+    func environmentObjects() -> [(id: String, object: any ObservableObject)] {
+        [
+            ("audiobook.registry", SourceRegistry.shared),
+            ("audiobook.library", LibraryStore.shared),
+            ("audiobook.player", AudioPlayerManager.shared)
+        ]
+    }
+}
+
+/// 模块自有弹层：登录页 / 人机验证页（Web 视图），由宿主统一挂载。
+@MainActor
+final class AudioBookSurfaceProvider: NSObject, GnoixModuleSurfaceProviding {
+    static let shared = AudioBookSurfaceProvider()
+
+    func makeOverlayPresenter() -> AnyView { AnyView(AudioBookOverlayPresenter()) }
+    func openSearch() { NotificationCenter.default.post(name: .audiobookOpenSearch, object: nil) }
+    func openHistory() { NotificationCenter.default.post(name: .audiobookOpenHistory, object: nil) }
+}
+
+extension Notification.Name {
+    static let audiobookOpenSearch = Notification.Name("audiobook.openSearch")
+    static let audiobookOpenHistory = Notification.Name("audiobook.openHistory")
+}

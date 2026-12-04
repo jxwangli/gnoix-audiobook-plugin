@@ -1,0 +1,68 @@
+# xcodegen 工程描述：把听书插件编译成 AudioBookPlugin.framework
+# 由 GitHub Actions 在 macOS runner 上执行 `xcodegen generate` 生成 .xcodeproj。
+#
+# ★ 核心机制（务必理解，改错会导致插件加载后看不到模块）★
+# 插件必须【链接】宿主已经加载的 GnoixPluginKit.framework，而【不能】把契约源码
+# 编进插件。因为 ModuleRegistry.shared 等是 Swift 单例：宿主进程里已有一份，
+# 若插件再编一份，模块就注册进了"第二份注册表"，宿主永远读不到。
+# dyld 按 LC_ID_DYLIB（@rpath/GnoixPluginKit.framework/GnoixPluginKit）复用已加载镜像，
+# 因此链接真实 framework 即可共享同一份单例与协议一致性。
+# 这也是官方 RelocPlugin 在 Gnoix 主工程内编译的原因。
+name: AudioBookPlugin
+
+options:
+  bundleIdPrefix: cn.oily.gnoix.plugin
+  deploymentTarget:
+    iOS: "16.0"
+  groupSortPosition: bottom
+
+packages:
+  SwiftSoup:
+    url: https://github.com/scinfu/SwiftSoup.git
+    from: "2.6.0"
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    from: "0.9.19"
+
+targets:
+  AudioBookPlugin:
+    type: framework
+    platform: iOS
+    sources:
+      - path: ../Sources
+    dependencies:
+      # 链接宿主 SDK：embed:false 保证不打包进插件，运行时复用宿主已加载的那份
+      - framework: frameworks/GnoixPluginKit.framework
+        embed: false
+      - package: SwiftSoup
+      - package: ZIPFoundation
+      - sdk: JavaScriptCore.framework
+      - sdk: AVFoundation.framework
+      - sdk: WebKit.framework
+    settings:
+      configs:
+        Debug: &base_settings
+          PRODUCT_BUNDLE_IDENTIFIER: cn.oily.gnoix.plugin.audiobook
+          INFOPLIST_FILE: ../PluginSupport/AudioBookPlugin-Info.plist
+          DEFINES_MODULE: YES
+          BUILD_LIBRARY_FOR_DISTRIBUTION: YES
+          SWIFT_VERSION: "5.0"
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+          TARGETED_DEVICE_FAMILY: "1,2"
+          SDKROOT: iphoneos
+          CODE_SIGNING_ALLOWED: NO
+          DYLIB_INSTALL_NAME_BASE: "@rpath"
+          LD_RUNPATH_SEARCH_PATHS:
+            - "$(inherited)"
+            - "@executable_path/Frameworks"
+            - "@loader_path/Frameworks"
+          FRAMEWORK_SEARCH_PATHS:
+            - "$(inherited)"
+            - "$(SRCROOT)/frameworks"
+          # iOS SDK 自带 CommonCrypto.modulemap；显式声明确保 framework target 能 import
+          SWIFT_INCLUDE_PATHS:
+            - "$(inherited)"
+            - "$(SDKROOT)/usr/include/CommonCrypto"
+        Release:
+          <<: *base_settings
+          SWIFT_OPTIMIZATION_LEVEL: "-O"

@@ -1,0 +1,176 @@
+import Foundation
+import Combine
+import SwiftUI
+import GnoixPluginKit
+
+/// 已安装插件的元数据（持久化到宿主注入的 dataDirectory）
+public struct InstalledPlugin: Codable, Identifiable, Hashable {
+    public var id: String { fileName }
+    public let fileName: String
+    public let name: String
+    public let version: String
+    public let author: String
+    public let pluginDescription: String
+    public var installedAt: Date
+
+    public init(fileName: String, name: String, version: String, author: String,
+                pluginDescription: String, installedAt: Date = Date()) {
+        self.fileName = fileName
+        self.name = name
+        self.version = version
+        self.author = author
+        self.pluginDescription = pluginDescription
+        self.installedAt = installedAt
+    }
+}
+
+/// 源注册表：管理插件安装/删除/启用，持有各插件的 JS 引擎，提供聚合搜索。
+@MainActor
+public final class SourceRegistry: ObservableObject {
+
+    @Published public private(set) var installed: [InstalledPlugin] = []
+    @Published public private(set) var engines: [SstsJSEngine] = []
+    @Published public var disabledSourceIDs: Set<String> = []
+
+    /// 全部可用源（跨引擎）
+    public var allSources: [SstsSource] { engines.flatMap { $0.sources } }
+
+    /// 参与聚合搜索的源（有 search 方法且未禁用）
+    public var searchableSources: [SstsSource] {
+        allSources.filter { !disabledSourceIDs.contains($0.id) }
+    }
+
+    public static let shared = SourceRegistry()
+
+    private var dataDirectory: URL?
+    private var pluginsDirectory: URL?
+    private var cacheDirectory: URL?
+    private var preferences: GnoixPreferencesProviding?
+    private var logger: GnoixLogging?
+    private var metadataURL: URL?
+    private var configured = false
+
+    private init() {}
+
+    /// 延迟配置：模块拿到宿主 context 后调用。重复调用无副作用。
+    public func configureIfNeeded(dataDirectory: URL, cacheDirectory: URL,
+                                  preferences: GnoixPreferencesProviding, logger: GnoixLogging) {
+        guard !configured else { return }
+        self.dataDirectory = dataDirectory
+        self.pluginsDirectory = dataDirectory.appendingPathComponent("Plugins", isDirectory: true)
+        self.cacheDirectory = cacheDirectory
+        self.preferences = preferences
+        self.logger = logger
+        self.metadataURL = dataDirectory.appendingPathComponent("installed_plugins.json")
+        if let pluginsDirectory, let cacheDirectory {
+            try? FileManager.default.createDirectory(at: pluginsDirectory, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        }
+        loadMetadata()
+        rebuildEngines()
+        let disabled = preferences.string(forKey: "audiobook.disabledSources") ?? ""
+        self.disabledSourceIDs = Set(disabled.split(separator: ",").map(String.init))
+        configured = true
+    }
+
+    // MARK: - 持久化
+
+    private func loadMetadata() {
+        guard let metadataURL, let data = try? Data(contentsOf: metadataURL),
+              let list = try? JSONDecoder().decode([InstalledPlugin].self, from: data) else { return }
+        self.installed = list
+    }
+
+    private func saveMetadata() {
+        guard let metadataURL, let data = try? JSONEncoder().encode(installed) else { return }
+        try? data.write(to: metadataURL, atomically: true)
+    }
+
+    private func rebuildEngines() {
+        guard let dataDirectory, let cacheDirectory, let pluginsDirectory,
+              let preferences, let logger else { return }
+        var newEngines: [SstsJSEngine] = []
+        for plugin in installed {
+            let zipURL = pluginsDirectory.appendingPathComponent(plugin.fileName)
+            guard let pkg = try? SstsPluginLoader.load(from: zipURL, logger: logger) else { continue }
+            let engine = SstsJSEngine(moduleID: "audiobook", dataDirectory: dataDirectory,
+                                      cacheDirectory: cacheDirectory,
+                                      preferences: preferences, logger: logger)
+            engine.loadScripts(pkg.scripts)
+            newEngines.append(engine)
+        }
+        self.engines = newEngines
+    }
+
+    // MARK: - 安装 / 卸载
+
+    /// 从 zip 文件导入插件（同名视为升级，覆盖）
+    @discardableResult
+    public func install(zipURL: URL, logger: GnoixLogging? = nil) throws -> SstsPluginPackage {
+        guard let pluginsDirectory else { throw PluginLoadError.unzipFailed("注册表尚未配置") }
+        let pkg = try SstsPluginLoader.load(from: zipURL, logger: logger ?? self.logger)
+        let fileName = zipURL.lastPathComponent
+        let dest = pluginsDirectory.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.copyItem(at: zipURL, to: dest)
+
+        let meta = InstalledPlugin(fileName: fileName, name: pkg.name, version: pkg.version,
+                                   author: pkg.author, pluginDescription: pkg.pluginDescription)
+        installed.removeAll { $0.fileName == fileName }
+        installed.append(meta)
+        saveMetadata()
+        rebuildEngines()
+        return pkg
+    }
+
+    /// 从网址导入（ssts 支持「从网址导入」）
+    @discardableResult
+    public func install(remoteURL: URL, logger: GnoixLogging? = nil) async throws -> SstsPluginPackage {
+        let (data, response) = try await URLSession.shared.data(from: remoteURL)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw PluginLoadError.unzipFailed("下载失败 HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).zip")
+        try data.write(to: temp)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        return try install(zipURL: temp, logger: logger)
+    }
+
+    public func uninstall(_ plugin: InstalledPlugin) {
+        guard let pluginsDirectory else { return }
+        let url = pluginsDirectory.appendingPathComponent(plugin.fileName)
+        try? FileManager.default.removeItem(at: url)
+        installed.removeAll { $0.fileName == plugin.fileName }
+        saveMetadata()
+        rebuildEngines()
+    }
+
+    public func setSource(_ id: String, enabled: Bool) {
+        if enabled { disabledSourceIDs.remove(id) } else { disabledSourceIDs.insert(id) }
+        preferences?.set(disabledSourceIDs.sorted().joined(separator: ","), forKey: "audiobook.disabledSources")
+    }
+
+    public func source(byID id: String) -> SstsSource? { allSources.first { $0.id == id } }
+
+    // MARK: - 聚合搜索
+
+    /// 多源并发搜索（各源在各自 jsQueue 上同步执行，这里用 GCD 并发调度）
+    public func aggregateSearch(keywords: String, page: Int = 1,
+                                progress: ((String) -> Void)? = nil) async -> [(source: SstsSource, result: SstsSearchResult)] {
+        let sources = searchableSources
+        guard !sources.isEmpty else { return [] }
+        return await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
+            for source in sources {
+                group.addTask {
+                    let result = source.engine.search(source, keywords: keywords, page: page)
+                    return result.books.isEmpty ? nil : (source, result)
+                }
+            }
+            var out: [(SstsSource, SstsSearchResult)] = []
+            for await item in group { if let item { out.append(item) } }
+            return out
+        }
+    }
+}

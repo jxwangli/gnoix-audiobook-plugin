@@ -1,0 +1,291 @@
+import Foundation
+import JavaScriptCore
+import ZIPFoundation
+import CommonCrypto
+
+/// JSValue 的类型别名——隔离 JavaScriptCore 的 Sendable 警告，
+/// 并保证所有 JS 对象只在 jsQueue 上访问（同一 serial queue = 线程安全）。
+public typealias JSValueRef = JSValue
+
+/// 每个已导入的 ssts ZIP 插件对应一个 SstsJSEngine 实例。
+/// 职责：
+/// 1. 建 JSContext，注入 ssts 全局辅助函数（str/int/items/at/regexInt/parseJson/uuid/base64/md5/sha256/htmlDecode）
+/// 2. 注入 this.host（SSTSHostBridge）
+/// 3. 执行 manifest.scripts 里的 JS，捕获 registerSource({...})
+/// 4. 同步调用源方法（search/categoryPage/bookDetail/audio 等）
+public final class SstsJSEngine: @unchecked Sendable {
+
+    private let context: JSContext
+    private let bridge: SSTSHostBridge
+    private let jsQueue = DispatchQueue(label: "audiobook.js.\(UUID().uuidString)", qos: .userInitiated)
+    private(set) var sources: [SstsSource] = []
+
+    public var onLog: ((String) -> Void)? { didSet { bridge.onLog = onLog } }
+    public var onToast: ((String) -> Void)? { didSet { bridge.onToast = onToast } }
+    public var onProgress: ((String?) -> Void)? { didSet { bridge.onProgress = onProgress } }
+
+    init(moduleID: String, dataDirectory: URL, cacheDirectory: URL,
+         preferences: GnoixPreferencesProviding, logger: GnoixLogging) {
+        let ctx = JSContext()!
+        self.context = ctx
+        self.bridge = SSTSHostBridge(moduleID: moduleID, dataDirectory: dataDirectory,
+                                     cacheDirectory: cacheDirectory, preferences: preferences,
+                                     logger: logger, context: ctx, jsQueue: jsQueue)
+
+        ctx.exceptionHandler = { _, error in
+            logger.log("JS 异常: \(error?.toString() ?? "未知")", level: .error, tag: "听书")
+        }
+        installGlobals()
+        bridge.install(into: ctx)
+    }
+
+    // MARK: - 全局辅助函数（对齐 ssts 指南第 7 节）
+
+    private func installGlobals() {
+        let ctx = context
+
+        // registerSource：捕获脚本注册的源对象
+        let register: @convention(block) (JSValue) -> Void = { [weak self] obj in
+            guard let self else { return }
+            let id = obj.objectForKeyedSubscript("id")?.toString() ?? ""
+            guard !id.isEmpty else {
+                self.bridge.onLog?("registerSource 缺少 id，已忽略")
+                return
+            }
+            let source = SstsSource(
+                id: id,
+                name: obj.objectForKeyedSubscript("name")?.toString() ?? id,
+                url: obj.objectForKeyedSubscript("url")?.toString() ?? "",
+                description: obj.objectForKeyedSubscript("description")?.toString() ?? "",
+                group: obj.objectForKeyedSubscript("group")?.toString() ?? "听书",
+                multipleEpisodePages: obj.objectForKeyedSubscript("multipleEpisodePages")?.toBool() ?? false,
+                enabledByDefault: obj.objectForKeyedSubscript("enabledByDefault")?.toBool() ?? true,
+                scriptObject: obj,
+                engine: self
+            )
+            // 把 host 注入源对象，使 this.host.* 在源方法里可用
+            if let host = ctx.objectForKeyedSubscript("host") {
+                obj.setObject(host, forKeyedSubscript: "host" as NSString)
+            }
+            self.sources.append(source)
+        }
+        ctx.setObject(register, forKeyedSubscript: "registerSource" as NSString)
+
+        // str(json, 'data.list.0.name', 默认'') —— 点路径取值
+        let strFn: @convention(block) (JSValue, String, JSValue?) -> String = { root, path, def in
+            SstsJSEngine.value(at: path, in: root)?.toString() ?? (def?.toString() ?? "")
+        }
+        ctx.setObject(strFn, forKeyedSubscript: "str" as NSString)
+
+        let intFn: @convention(block) (JSValue, String, JSValue?) -> Int32 = { root, path, def in
+            if let v = SstsJSEngine.value(at: path, in: root) { return v.toInt32() }
+            return def?.toInt32() ?? 0
+        }
+        ctx.setObject(intFn, forKeyedSubscript: "int" as NSString)
+
+        let itemsFn: @convention(block) (JSValue, String) -> JSValue = { root, path in
+            guard let v = SstsJSEngine.value(at: path, in: root), v.isArray else { return JSValue(newArrayIn: ctx)! }
+            return v
+        }
+        ctx.setObject(itemsFn, forKeyedSubscript: "items" as NSString)
+
+        let atFn: @convention(block) (JSValue, String) -> JSValue = { root, path in
+            SstsJSEngine.value(at: path, in: root) ?? JSValue(nullIn: ctx)
+        }
+        ctx.setObject(atFn, forKeyedSubscript: "at" as NSString)
+
+        // regexInt(文本, /正则(\d+)/, 默认值)
+        let regexIntFn: @convention(block) (String, JSValue, JSValue?) -> Int32 = { text, regex, def in
+            guard let m = regex.call(withArguments: [text]), !m.isUndefined, !m.isNull else { return def?.toInt32() ?? 0 }
+            if let captured = m.objectForKeyedSubscript("1"), !captured.isUndefined { return captured.toInt32() }
+            return m.toInt32()
+        }
+        ctx.setObject(regexIntFn, forKeyedSubscript: "regexInt" as NSString)
+
+        let parseJsonFn: @convention(block) (String) -> JSValue = { text in
+            ctx.evaluateScript("JSON.parse(\(SstsJSEngine.jsStringLiteral(text)))") ?? JSValue(nullIn: ctx)
+        }
+        ctx.setObject(parseJsonFn, forKeyedSubscript: "parseJson" as NSString)
+
+        let uuidFn: @convention(block) () -> String = { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+        ctx.setObject(uuidFn, forKeyedSubscript: "uuid" as NSString)
+
+        let b64enc: @convention(block) (String) -> String = { Data($0.utf8).base64EncodedString() }
+        ctx.setObject(b64enc, forKeyedSubscript: "base64Encode" as NSString)
+        let b64dec: @convention(block) (String) -> String = {
+            String(data: Data(base64Encoded: $0) ?? Data(), encoding: .utf8) ?? ""
+        }
+        ctx.setObject(b64dec, forKeyedSubscript: "base64Decode" as NSString)
+
+        let md5Fn: @convention(block) (String) -> String = { SstsJSEngine.md5($0) }
+        ctx.setObject(md5Fn, forKeyedSubscript: "md5" as NSString)
+        let shaFn: @convention(block) (String) -> String = { SstsJSEngine.sha256($0) }
+        ctx.setObject(shaFn, forKeyedSubscript: "sha256" as NSString)
+
+        let htmlDecodeFn: @convention(block) (String) -> String = {
+            let decoded = try? SwiftSoup.parseBodyFragment($0).text()
+            return decoded ?? $0
+        }
+        ctx.setObject(htmlDecodeFn, forKeyedSubscript: "htmlDecode" as NSString)
+    }
+
+    /// 点路径取值：'data.list.0.name'
+    private static func value(at path: String, in root: JSValue) -> JSValue? {
+        var cur: JSValue? = root
+        for part in path.split(separator: ".") {
+            guard let c = cur else { return nil }
+            if let idx = Int(part) {
+                cur = c.objectAtIndexedSubscript(idx)
+            } else {
+                cur = c.objectForKeyedSubscript(String(part))
+            }
+            if cur?.isUndefined ?? true { return nil }
+        }
+        return cur
+    }
+
+    static func jsStringLiteral(_ s: String) -> String {
+        let escaped = s.replacingOccurrences(of: "\\", with: "\\\\")
+                       .replacingOccurrences(of: "\"", with: "\\\"")
+                       .replacingOccurrences(of: "\n", with: "\\n")
+                       .replacingOccurrences(of: "\r", with: "\\r")
+        return "\"\(escaped)\""
+    }
+
+    static func md5(_ s: String) -> String {
+        let data = Data(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        data.withUnsafeBytes { _ = CC_MD5($0.baseAddress, CC_LONG(data.count), &digest) }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func sha256(_ s: String) -> String {
+        let data = Data(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { _ = CC_SHA256($0.baseAddress, CC_LONG(data.count), &digest) }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - 执行脚本 & 加载源
+
+    /// 加载并执行插件包里的脚本（按 manifest.scripts 顺序，共用全局作用域）
+    func loadScripts(_ scripts: [(name: String, code: String)]) {
+        jsQueue.sync {
+            for script in scripts {
+                context.evaluateScript(script.code)
+            }
+        }
+    }
+
+    // MARK: - 同步调用源方法（在 jsQueue 上执行，返回结果值）
+
+    private func invoke(_ source: SstsSource, method: String, args: [Any]) -> JSValue? {
+        var result: JSValue?
+        jsQueue.sync {
+            guard let fn = source.scriptObject.objectForKeyedSubscript(method), !fn.isUndefined else { return }
+            result = fn.call(withArguments: args)
+        }
+        return result
+    }
+
+    func search(_ source: SstsSource, keywords: String, page: Int) -> SstsSearchResult {
+        guard let v = invoke(source, method: "search", args: [keywords, page]) else { return SstsSearchResult() }
+        return SstsSearchResult(
+            books: parseBooks(v.objectForKeyedSubscript("books")),
+            totalPage: Int(v.objectForKeyedSubscript("totalPage")?.toInt32() ?? Int32(page))
+        )
+    }
+
+    func categoryMenus(_ source: SstsSource) -> [SstsCategoryMenu] {
+        guard let v = invoke(source, method: "categoryMenus", args: []) else { return [] }
+        guard let arr = v.toArray() else { return [] }
+        return arr.compactMap { item in
+            guard let dict = item as? [AnyHashable: Any] else { return nil }
+            let title = dict["title"] as? String ?? ""
+            let rawTabs = dict["tabs"] as? [[AnyHashable: Any]] ?? []
+            let tabs = rawTabs.compactMap { t -> SstsCategoryTab? in
+                guard let tt = t["title"] as? String, let u = t["url"] as? String else { return nil }
+                return SstsCategoryTab(title: tt, url: u)
+            }
+            return SstsCategoryMenu(title: title, tabs: tabs)
+        }
+    }
+
+    func categoryPage(_ source: SstsSource, url: String) -> SstsCategoryResult {
+        guard let v = invoke(source, method: "categoryPage", args: [url]) else { return SstsCategoryResult() }
+        return SstsCategoryResult(
+            books: parseBooks(v.objectForKeyedSubscript("books")),
+            currentPage: Int(v.objectForKeyedSubscript("currentPage")?.toInt32() ?? 1),
+            totalPage: Int(v.objectForKeyedSubscript("totalPage")?.toInt32() ?? 1),
+            nextUrl: v.objectForKeyedSubscript("nextUrl")?.toString() ?? ""
+        )
+    }
+
+    func bookDetail(_ source: SstsSource, bookUrl: String, loadEpisodes: Bool, loadFullPages: Bool = false) -> SstsBookDetail {
+        guard let v = invoke(source, method: "bookDetail", args: [bookUrl, loadEpisodes, loadFullPages]) else {
+            return SstsBookDetail()
+        }
+        let episodes = parseEpisodes(v.objectForKeyedSubscript("episodes"))
+        return SstsBookDetail(
+            episodes: episodes,
+            intro: v.objectForKeyedSubscript("intro")?.toString() ?? "",
+            author: v.objectForKeyedSubscript("author")?.toString() ?? "",
+            artist: v.objectForKeyedSubscript("artist")?.toString() ?? "",
+            coverUrl: v.objectForKeyedSubscript("coverUrl")?.toString() ?? "",
+            title: v.objectForKeyedSubscript("title")?.toString() ?? "",
+            status: v.objectForKeyedSubscript("status")?.toString() ?? ""
+        )
+    }
+
+    func audio(_ source: SstsSource, episodeUrl: String) -> String {
+        // 没写 audio() 表示章节地址本身就是音频
+        guard let fn = source.scriptObject.objectForKeyedSubscript("audio"), !fn.isUndefined else { return episodeUrl }
+        guard let v = invoke(source, method: "audio", args: [episodeUrl]) else { return episodeUrl }
+        return v.toString()
+    }
+
+    func audioHeaders(_ source: SstsSource, audioUrl: String) -> [String: String]? {
+        guard let v = invoke(source, method: "audioHeaders", args: [audioUrl]), !v.isNull, !v.isUndefined,
+              let dict = v.toDictionary() else { return nil }
+        return dict.compactMapValues { $0 as? String }
+    }
+
+    private func parseBooks(_ value: JSValue?) -> [SstsBook] {
+        guard let value, value.isArray, let arr = value.toArray() else { return [] }
+        return arr.compactMap { item -> SstsBook? in
+            guard let d = item as? [AnyHashable: Any] else { return nil }
+            let url = d["bookUrl"] as? String ?? ""
+            guard !url.isEmpty else { return nil }
+            return SstsBook(
+                coverUrl: d["coverUrl"] as? String ?? "",
+                bookUrl: url,
+                title: d["title"] as? String ?? "",
+                author: d["author"] as? String ?? "",
+                artist: d["artist"] as? String ?? "",
+                intro: d["intro"] as? String ?? "",
+                status: d["status"] as? String ?? ""
+            )
+        }
+    }
+
+    private func parseEpisodes(_ value: JSValue?) -> [SstsEpisode] {
+        guard let value, value.isArray, let arr = value.toArray() else { return [] }
+        return arr.compactMap { item -> SstsEpisode? in
+            guard let d = item as? [AnyHashable: Any] else { return nil }
+            let url = d["url"] as? String ?? ""
+            guard !url.isEmpty else { return nil }
+            let startTime: Int64
+            if let n = d["startTime"] as? NSNumber { startTime = n.int64Value }
+            else if let s = d["startTime"] as? String { startTime = Int64(s) ?? 0 }
+            else { startTime = 0 }
+            return SstsEpisode(
+                title: d["title"] as? String ?? "",
+                url: url,
+                isFree: d["isFree"] as? Bool ?? true,
+                live: d["live"] as? Bool ?? false,
+                broadcastDate: d["broadcastDate"] as? String ?? "",
+                startTime: startTime
+            )
+        }
+    }
+}

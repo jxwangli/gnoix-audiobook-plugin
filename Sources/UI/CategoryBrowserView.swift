@@ -1,0 +1,214 @@
+import SwiftUI
+
+/// 分类浏览器：categoryMenus → tab → categoryPage，滚动到底加载下一页（对齐 ssts）
+struct CategoryBrowserView: View {
+    @EnvironmentObject private var registry: SourceRegistry
+    @State private var selectedSourceID: String?
+    @State private var menus: [SstsCategoryMenu] = []
+    @State private var selectedTab: SstsCategoryTab?
+    @State private var books: [SstsBook] = []
+    @State private var nextURL = ""
+    @State private var loading = false
+
+    private var sources: [SstsSource] { registry.allSources }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 源切换
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(sources, id: \.id) { source in
+                        Button {
+                            selectedSourceID = source.id
+                            loadMenus(for: source)
+                        } label: {
+                            Text(source.name)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(selectedSourceID == source.id ? Color.orange : Color(.secondarySystemBackground))
+                                .foregroundColor(selectedSourceID == source.id ? .white : .primary)
+                                .cornerRadius(16)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .padding(.vertical, 8)
+
+            if menus.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "square.grid.2x2").font(.system(size: 44)).foregroundColor(.secondary)
+                    Text("该源没有分类").font(.subheadline).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // 分类 tab
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(menus.flatMap { $0.tabs }, id: \.id) { tab in
+                            Button {
+                                selectedTab = tab
+                                books = []
+                                nextURL = tab.url
+                                loadPage(url: tab.url)
+                            } label: {
+                                Text(tab.title)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(selectedTab?.id == tab.id ? Color.orange.opacity(0.18) : Color.clear)
+                                    .cornerRadius(12)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+
+                List {
+                    ForEach(books) { book in
+                        NavigationLink(value: BookRoute(sourceID: selectedSourceID ?? "", book: book)) {
+                            BookRow(book: book, sourceName: "")
+                        }
+                        .task {
+                            if book == books.last && !nextURL.isEmpty && !loading { loadPage(url: nextURL) }
+                        }
+                    }
+                    if loading { ProgressView().frame(maxWidth: .infinity) }
+                }
+                .navigationDestination(for: BookRoute.self) { route in
+                    SourceBookDetailView(sourceID: route.sourceID, book: route.book)
+                }
+            }
+        }
+        .onAppear {
+            if selectedSourceID == nil, let first = sources.first {
+                selectedSourceID = first.id
+                loadMenus(for: first)
+            }
+        }
+    }
+
+    private func loadMenus(for source: SstsSource) {
+        Task.detached {
+            let menus = source.engine.categoryMenus(source)
+            await MainActor.run { self.menus = menus }
+        }
+    }
+
+    private func loadPage(url: String) {
+        guard let id = selectedSourceID, let source = registry.source(byID: id) else { return }
+        loading = true
+        Task.detached {
+            let result = source.engine.categoryPage(source, url: url)
+            await MainActor.run {
+                self.books.append(contentsOf: result.books)
+                self.nextURL = result.nextUrl
+                self.loading = false
+            }
+        }
+    }
+}
+
+/// 书详情：加载章节 → 目录 → 播放（对齐 ssts 的 bookDetail + audio）
+struct SourceBookDetailView: View {
+    let sourceID: String
+    let book: SstsBook
+    @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: AudioPlayerManager
+    @State private var episodes: [SstsEpisode] = []
+    @State private var loading = true
+    @State private var intro = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
+                    AsyncImage(url: URL(string: book.coverUrl)) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFit()
+                        default: Color.orange.opacity(0.15).overlay(Image(systemName: "book.fill").font(.largeTitle))
+                        }
+                    }
+                    .frame(width: 100, height: 140).clipped().cornerRadius(8)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(book.title).font(.title3.bold())
+                        Text(book.author).font(.subheadline).foregroundColor(.secondary)
+                        Text(book.status).font(.caption).foregroundColor(.secondary)
+                        HStack {
+                            Button {
+                                library.addOrUpdate(sourceID: sourceID, book: book, episodes: episodes)
+                            } label: {
+                                Label(library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? "已在书架" : "加入书架",
+                                      systemImage: library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? "checkmark" : "plus")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                if !intro.isEmpty { Text(intro).font(.body).foregroundColor(.secondary) }
+
+                Divider()
+                Text("目录（\(episodes.count) 集）").font(.headline)
+
+                if loading { ProgressView() } else {
+                    ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, ep in
+                        EpisodeRow(episode: ep, index: idx, sourceID: sourceID, book: book)
+                    }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("书籍详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await loadDetail() }
+    }
+
+    private func loadDetail() async {
+        guard let source = registry.source(byID: sourceID) else { loading = false; return }
+        let detail = await Task.detached { source.engine.bookDetail(source, bookUrl: self.book.bookUrl, loadEpisodes: true) }.value
+        episodes = detail.episodes
+        intro = detail.intro.isEmpty ? book.intro : detail.intro
+        loading = false
+    }
+}
+
+struct EpisodeRow: View {
+    let episode: SstsEpisode
+    let index: Int
+    let sourceID: String
+    let book: SstsBook
+    @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        Button {
+            Task { await playEpisode() }
+        } label: {
+            HStack {
+                Image(systemName: episode.live ? "radio" : (player.currentURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
+                    .foregroundColor(.orange)
+                VStack(alignment: .leading) {
+                    Text(episode.title).font(.subheadline).lineLimit(1)
+                    if !episode.broadcastDate.isEmpty {
+                        Text("\(episode.broadcastDate)").font(.caption2).foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                let progress = library.progress(for: "\(sourceID)||\(book.bookUrl)", episodeURL: episode.url)
+                if progress > 0 { Text("已听 \(Int(progress))s").font(.caption2).foregroundColor(.secondary) }
+            }
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func playEpisode() async {
+        guard let source = registry.source(byID: sourceID) else { return }
+        if player.currentURL == episode.url && player.isPlaying { player.pause(); return }
+        let audioURL = await Task.detached { source.engine.audio(source, episodeUrl: episode.url) }.value
+        let headers = source.engine.audioHeaders(source, audioUrl: audioURL)
+        let itemID = "\(sourceID)||\(book.bookUrl)"
+        let resume = library.progress(for: itemID, episodeURL: episode.url)
+        player.play(url: audioURL, title: episode.title, headers: headers,
+                    itemID: itemID, episodeURL: episode.url, resumeAt: resume)
+    }
+}
