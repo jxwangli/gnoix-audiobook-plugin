@@ -57,9 +57,17 @@ jobs:
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
             build
           # 拷贝编译产物到插件工程期望位置
-          FW=$(find ./DerivedData -type d -name 'GnoixPluginKit.framework' | head -1)
+          # 注意：必须取 Build/Products/Release-iphoneos 下的真实 framework，
+          # 不能用 EagerLinkingTBDs 里的 .tbd 占位符（它没有 swiftmodule，import 会失败）
+          FW=$(find ./DerivedData/Build/Products -type d -name 'GnoixPluginKit.framework' | head -1)
           if [ -z "$FW" ]; then
-            echo "❌ 未找到 GnoixPluginKit.framework 编译产物"
+            echo "❌ 未找到 GnoixPluginKit.framework 编译产物（Build/Products 下）"
+            find ./DerivedData -type d -name 'GnoixPluginKit.framework'
+            exit 1
+          fi
+          # 确认 swiftmodule 存在，否则 import 会失败
+          if ! find "$FW" -name 'GnoixPluginKit.swiftmodule' | grep -q .; then
+            echo "❌ framework 缺少 swiftmodule：$FW"
             exit 1
           fi
           cp -R "$FW" AudioBookPlugin/ci/frameworks/
@@ -82,9 +90,10 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
             clean build
-          FW=$(find ./PluginDerivedData -type d -name 'AudioBookPlugin.framework' | head -1)
+          FW=$(find ./PluginDerivedData/Build/Products -type d -name 'AudioBookPlugin.framework' | head -1)
           if [ -z "$FW" ]; then
-            echo "❌ 未找到 AudioBookPlugin.framework 编译产物"
+            echo "❌ 未找到 AudioBookPlugin.framework 编译产物（Build/Products 下）"
+            find ./PluginDerivedData -type d -name 'AudioBookPlugin.framework'
             exit 1
           fi
           echo "✅ AudioBookPlugin.framework 已就绪：$FW"
