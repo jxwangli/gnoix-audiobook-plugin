@@ -2,6 +2,8 @@
 
 把 [whykang/ssts--Android](https://github.com/whykang/ssts--Android) 的**听书源插件体系**移植为 Gnoix 的原生插件 `.gnoixplugin`（API v1）。
 
+> ✅ **编译状态（2026-12-04）**：GitHub Actions 云端编译已成功，产出 `AudioBookPlugin.gnoixplugin`（2.3MB，arm64 真机动态库）。已验证 Mach-O 类型、`apiVersion=1`、`entryClass`、`binaryPath` 与 framework 结构。可直接导入 Gnoix。仓库：`https://github.com/jxwangli/gnoix-audiobook-plugin`（已设为 Public 以使用 macOS runner）。
+
 ---
 
 ## ⚠️ 先看这里：为什么直接导入源码会报错

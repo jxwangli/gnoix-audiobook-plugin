@@ -185,7 +185,16 @@ public final class SstsJSEngine: @unchecked Sendable {
         var result: JSValue?
         jsQueue.sync {
             guard let fn = source.scriptObject.objectForKeyedSubscript(method), !fn.isUndefined else { return }
-            result = fn.call(withArguments: args)
+            guard let ctx = self.context else { return }
+            // 关键：必须用 Function.prototype.apply 把 this 绑定到源对象本身。
+            // 直接 fn.call(withArguments:) 时 this 是全局对象，书源里的
+            // this.url / this.fromLrts / this.host 等会失效，导致搜索/播放取不到数据。
+            let applyFn = ctx.evaluateScript("(function(f,s,a){return f.apply(s,a);})")
+            let jsArgs = JSValue(newArrayIn: ctx)!
+            for (i, arg) in args.enumerated() {
+                jsArgs.setObject(arg, atIndexedSubscript: i)
+            }
+            result = applyFn?.call(withArguments: [fn, source.scriptObject, jsArgs])
         }
         return result
     }
@@ -239,22 +248,57 @@ public final class SstsJSEngine: @unchecked Sendable {
         )
     }
 
-    func audio(_ source: SstsSource, episodeUrl: String) -> String {
+    /// 音频解析结果：地址 + 请求头（ShunSources 的 audio() 可能返回 {url, headers} 对象）
+    public struct SstsAudioInfo {
+        public let url: String
+        public let headers: [String: String]?
+    }
+
+    /// 调用源的 audio()：兼容「字符串地址」与「{url, headers} 对象」两种返回值。
+    /// 这是 ShunSources 书源能否出声的关键——直接 toString() 对象会得到 "[object Object]"。
+    func audioInfo(_ source: SstsSource, episodeUrl: String) -> SstsAudioInfo {
         // 没写 audio() 表示章节地址本身就是音频
-        guard let fn = source.scriptObject.objectForKeyedSubscript("audio"), !fn.isUndefined else { return episodeUrl }
-        guard let v = invoke(source, method: "audio", args: [episodeUrl]) else { return episodeUrl }
-        return v.toString()
+        guard let fn = source.scriptObject.objectForKeyedSubscript("audio"), !fn.isUndefined else {
+            return SstsAudioInfo(url: episodeUrl, headers: audioHeaders(source, audioUrl: episodeUrl))
+        }
+        guard let v = invoke(source, method: "audio", args: [episodeUrl]) else {
+            return SstsAudioInfo(url: episodeUrl, headers: nil)
+        }
+        if v.isString {
+            let url = v.toString()
+            return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url,
+                                 headers: headers(from: audioHeaders(source, audioUrl: url)))
+        }
+        if v.isObject {
+            var url = v.objectForKeyedSubscript("url")?.toString() ?? ""
+            var headersDict = v.objectForKeyedSubscript("headers").flatMap { parseHeaders($0) }
+            if headersDict == nil {
+                headersDict = audioHeaders(source, audioUrl: url)
+            }
+            return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url, headers: headersDict)
+        }
+        return SstsAudioInfo(url: episodeUrl, headers: nil)
+    }
+
+    private func headers(from dict: [String: String]?) -> [String: String]? { dict }
+
+    private func parseHeaders(_ value: JSValue) -> [String: String]? {
+        guard !value.isNull, !value.isUndefined, let dict = value.toDictionary() else { return nil }
+        var result: [String: String] = [:]
+        for (key, val) in dict {
+            guard let k = key as? String, let s = val as? String else { continue }
+            result[k] = s
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    func audio(_ source: SstsSource, episodeUrl: String) -> String {
+        audioInfo(source, episodeUrl: episodeUrl).url
     }
 
     func audioHeaders(_ source: SstsSource, audioUrl: String) -> [String: String]? {
-        guard let v = invoke(source, method: "audioHeaders", args: [audioUrl]), !v.isNull, !v.isUndefined,
-              let dict = v.toDictionary() else { return nil }
-        var result: [String: String] = [:]
-        for (key, value) in dict {
-            guard let k = key as? String, let s = value as? String else { continue }
-            result[k] = s
-        }
-        return result
+        guard let v = invoke(source, method: "audioHeaders", args: [audioUrl]) else { return nil }
+        return parseHeaders(v)
     }
 
     private func parseBooks(_ value: JSValue?) -> [SstsBook] {

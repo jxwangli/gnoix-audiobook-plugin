@@ -80,6 +80,12 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
         host.setObject(makeWriteCache(), forKeyedSubscript: "writeCache" as NSString)
         host.setObject(makeCacheAge(), forKeyedSubscript: "cacheAge" as NSString)
         host.setObject(makeUserAgent(), forKeyedSubscript: "userAgent" as NSString)
+        // ShunSources 书源额外依赖的宿主能力
+        host.setObject(makeUUID(), forKeyedSubscript: "uuid" as NSString)
+        host.setObject(makeWebViewUA(), forKeyedSubscript: "webViewUA" as NSString)
+        host.setObject(makeHtmlDecode(), forKeyedSubscript: "htmlDecode" as NSString)
+        host.setObject(makeMD5(), forKeyedSubscript: "md5" as NSString)
+        host.setObject(true, forKeyedSubscript: "playsAnyDownload" as NSString)
 
         context.setObject(host, forKeyedSubscript: "host" as NSString)
         // 部分源脚本直接用全局 host（而非 this.host），两者都支持
@@ -323,6 +329,33 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
 
     private func makeUserAgent() -> @convention(block) (Bool) -> String {
         { [weak self] desktop in desktop ? (self?.desktopUA ?? "") : (self?.mobileUA ?? "") }
+    }
+
+    /// ShunSources: host.uuid() —— 生成一个随机 UUID（去横线小写）
+    private func makeUUID() -> @convention(block) () -> String {
+        { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+    }
+
+    /// ShunSources: host.webViewUA() —— 真实 WebView UA，用于过 Cloudflare 人机验证时保持一致
+    private func makeWebViewUA() -> @convention(block) () -> String {
+        { [weak self] in self?.mobileUA ?? "" }
+    }
+
+    /// ShunSources: host.htmlDecode() —— HTML 实体解码
+    private func makeHtmlDecode() -> @convention(block) (String) -> String {
+        { text in
+            (try? SwiftSoup.parseBodyFragment(text).text()) ?? text
+        }
+    }
+
+    /// ShunSources: host.md5() —— 接口签名用
+    private func makeMD5() -> @convention(block) (String) -> String {
+        { text in
+            let data = Data(text.utf8)
+            var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+            data.withUnsafeBytes { _ = CC_MD5($0.baseAddress, CC_LONG(data.count), &digest) }
+            return digest.map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     // MARK: - 补齐：并发请求 / WebView 嗅探 / AES 解密

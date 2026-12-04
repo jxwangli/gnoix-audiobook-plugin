@@ -204,11 +204,10 @@ struct EpisodeRow: View {
     private func playEpisode() async {
         guard let source = registry.source(byID: sourceID) else { return }
         if player.currentURL == episode.url && player.isPlaying { player.pause(); return }
-        let audioURL = await Task.detached { source.engine.audio(source, episodeUrl: episode.url) }.value
-        let headers = source.engine.audioHeaders(source, audioUrl: audioURL)
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: episode.url) }.value
         let itemID = "\(sourceID)||\(book.bookUrl)"
         let resume = library.progress(for: itemID, episodeURL: episode.url)
-        player.play(url: audioURL, title: episode.title, headers: headers,
+        player.play(url: info.url, title: episode.title, headers: info.headers,
                     itemID: itemID, episodeURL: episode.url, resumeAt: resume)
     }
 }
