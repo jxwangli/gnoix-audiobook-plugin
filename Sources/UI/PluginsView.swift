@@ -26,25 +26,7 @@ struct PluginsView: View {
 
                 Section("已安装插件（\(registry.installed.count)）") {
                     ForEach(registry.installed) { plugin in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(plugin.name).font(.headline)
-                                Spacer()
-                                Text("v\(plugin.version)").font(.caption).foregroundColor(.secondary)
-                            }
-                            if !plugin.pluginDescription.isEmpty {
-                                let desc = plugin.pluginDescription
-                                Text(desc)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                            Text("文件：\(plugin.fileName)").font(.caption2).foregroundColor(.tertiaryLabel)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { registry.uninstall(plugin) } label: {
-                                Label("卸载", systemImage: "trash")
-                            }
-                        }
+                        PluginRow(plugin: plugin)
                     }
                     if registry.installed.isEmpty { Text("尚未安装插件").foregroundColor(.secondary) }
                 }
@@ -136,5 +118,36 @@ struct URLImportSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
         .presentationDetents([.medium])
+    }
+}
+
+/// 单个已安装插件行：拆成独立视图，降低 SwiftUI 类型检查复杂度
+private struct PluginRow: View {
+    @EnvironmentObject private var registry: SourceRegistry
+    let plugin: InstalledPlugin
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(plugin.name).font(.headline)
+                Spacer()
+                Text("v\(plugin.version)").font(.caption).foregroundColor(.secondary)
+            }
+            if !plugin.pluginDescription.isEmpty {
+                Text(plugin.pluginDescription)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Text("文件：\(plugin.fileName)")
+                .font(.caption2)
+                .foregroundColor(.tertiaryLabel)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                registry.uninstall(plugin)
+            } label: {
+                Label("卸载", systemImage: "trash")
+            }
+        }
     }
 }
