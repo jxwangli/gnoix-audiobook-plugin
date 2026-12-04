@@ -267,11 +267,14 @@ public final class SstsJSEngine: @unchecked Sendable {
         if v.isString {
             let url = v.toString() ?? ""
             return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url,
-                                 headers: headers(from: audioHeaders(source, audioUrl: url)))
+                                 headers: audioHeaders(source, audioUrl: url))
         }
         if v.isObject {
-            var url = v.objectForKeyedSubscript("url")?.toString() ?? ""
-            var headersDict = v.objectForKeyedSubscript("headers").flatMap { [weak self] in self?.parseHeaders($0) ?? nil }
+            let url = v.objectForKeyedSubscript("url")?.toString() ?? ""
+            var headersDict: [String: String]? = nil
+            if let headersValue = v.objectForKeyedSubscript("headers") {
+                headersDict = parseHeaders(headersValue)
+            }
             if headersDict == nil {
                 headersDict = audioHeaders(source, audioUrl: url)
             }
@@ -279,8 +282,6 @@ public final class SstsJSEngine: @unchecked Sendable {
         }
         return SstsAudioInfo(url: episodeUrl, headers: nil)
     }
-
-    private func headers(from dict: [String: String]?) -> [String: String]? { dict }
 
     private func parseHeaders(_ value: JSValue) -> [String: String]? {
         guard !value.isNull, !value.isUndefined, let dict = value.toDictionary() else { return nil }
