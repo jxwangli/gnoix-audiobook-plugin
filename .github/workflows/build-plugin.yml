@@ -8,6 +8,9 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
+  # macOS runner 偶发排队故障：每小时自动重试一次，恢复后自动产出插件包
+  schedule:
+    - cron: '0 * * * *'
 
 jobs:
   build:
