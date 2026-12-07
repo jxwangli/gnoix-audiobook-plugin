@@ -72,7 +72,7 @@ final class AudioProxy {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self else { conn.cancel(); return }
             var buf = accumulated
-            if let d { buf.append(d) }
+            if let data { buf.append(data) }
             // 以 \r\n\r\n 作为 HTTP 请求头结束标志
             if let headerEnd = Self.findHeaderEnd(buf) {
                 self.respond(conn, header: buf.prefix(headerEnd), body: Data())
