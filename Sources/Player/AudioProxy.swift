@@ -16,11 +16,13 @@ final class AudioProxy {
 
     private var listener: NWListener?
     private var port: UInt16 = 0
+    private let readySemaphore = DispatchSemaphore(value: 0)
     private let queue = DispatchQueue(label: "audiobook.proxy", qos: .userInitiated)
     private let lock = NSLock()
 
     /// token -> 目标（真实音频地址 + 请求头）
     private var routes: [String: (url: String, headers: [String: String])] = [:]
+    private var routeOrder: [String] = []   // 按注册顺序记录，便于淘汰最老的
     private var counter: Int = 0
 
     private init() { start() }
@@ -37,6 +39,7 @@ final class AudioProxy {
         l.stateUpdateHandler = { [weak self] state in
             if case .ready = state, let p = l.port {
                 self?.lock.lock(); self?.port = p.rawValue; self?.lock.unlock()
+                self?.readySemaphore.signal()
                 NSLog("[音频代理] 已启动 127.0.0.1:\(p.rawValue)")
             }
         }
@@ -50,12 +53,19 @@ final class AudioProxy {
     ///   - headers: 需要附加的请求头（如 Referer）
     ///   - ext: URL 路径扩展名（.m4a/.mp3），AVPlayer 需要它判断内容类型
     func register(url: String, headers: [String: String]?, ext: String = ".m4a") -> String {
+        // 首次调用可能与 listener ready 竞态：等端口就绪（最多 2 秒），避免生成 :0 地址
+        lock.lock(); let p0 = port; lock.unlock()
+        if p0 == 0 { _ = readySemaphore.wait(timeout: .now() + 2) }
         lock.lock()
         counter += 1
         let token = "t\(counter)\(ext.hasPrefix(".") ? ext : "." + ext)"
-        // 只保留最近 8 条路由，避免长时间使用后字典无限增长
-        if routes.count >= 8, let oldest = routes.keys.min() { routes.removeValue(forKey: oldest) }
+        // 只保留最近 8 条路由，按注册顺序淘汰最老的
+        while routeOrder.count >= 8, let oldest = routeOrder.first {
+            routes.removeValue(forKey: oldest)
+            routeOrder.removeFirst()
+        }
         routes[token] = (url, headers ?? [:])
+        routeOrder.append(token)
         let p = port
         lock.unlock()
         return "http://127.0.0.1:\(p)/\(token)"
