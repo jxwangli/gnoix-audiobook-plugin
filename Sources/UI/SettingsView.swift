@@ -16,6 +16,9 @@ struct SettingsView: View {
             List {
                 // —— 功能入口（v1.5.0） ——
                 Section("功能") {
+                    NavigationLink { BookmarksView() } label: {
+                        Label("书签", systemImage: "bookmark")
+                    }
                     NavigationLink { DownloadsView() } label: {
                         Label("下载管理", systemImage: "square.and.arrow.down")
                     }
@@ -103,7 +106,7 @@ struct SettingsView: View {
                     NavigationLink { AboutView() } label: {
                         Label("关于与更新说明", systemImage: "info.circle")
                     }
-                    HStack { Text("版本"); Spacer(); Text("1.5.0").foregroundColor(.secondary) }
+                    HStack { Text("版本"); Spacer(); Text("1.6.0").foregroundColor(.secondary) }
                 }
             }
             .navigationTitle("设置")

@@ -114,6 +114,7 @@ public final class SstsSource: ObservableObject, Identifiable, @unchecked Sendab
     public let group: String
     public let multipleEpisodePages: Bool
     public var enabledByDefault: Bool
+    public var hasLogin: Bool = false   // 【v1.6.0】源是否定义 loginUrl（需人机验证）
 
     /// 源脚本注册时的 JS 对象（由 JSEngine 持有，方法调用回到同一个上下文）
     internal let scriptObject: JSValueRef

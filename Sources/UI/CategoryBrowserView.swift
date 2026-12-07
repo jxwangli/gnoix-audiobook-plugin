@@ -9,30 +9,48 @@ struct CategoryBrowserView: View {
     @State private var books: [SstsBook] = []
     @State private var nextURL = ""
     @State private var loading = false
+    @State private var showSourcePicker = false
+    @State private var gridMode = false
 
     private var sources: [SstsSource] { registry.allSources }
+    private var currentSourceName: String {
+        sources.first { $0.id == selectedSourceID }?.name ?? "选择书源"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            // 源切换
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(sources, id: \.id) { source in
-                        Button {
-                            selectedSourceID = source.id
-                            loadMenus(for: source)
-                        } label: {
-                            Text(source.name)
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(selectedSourceID == source.id ? Color.orange : Color(.secondarySystemBackground))
-                                .foregroundColor(selectedSourceID == source.id ? .white : .primary)
-                                .cornerRadius(16)
-                        }
-                    }
+            // 【v1.6.0】对齐 5.8.1：源名带下拉箭头 + 搜索/网格/刷新图标
+            HStack(spacing: 12) {
+                Button {
+                    showSourcePicker = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(currentSourceName).font(.title3.bold())
+                        Image(systemName: "chevron.down").font(.caption)
+                    }.foregroundColor(.primary)
                 }
-                .padding(.horizontal)
+                .buttonStyle(.plain)
+                Spacer()
+                Button { NotificationCenter.default.post(name: .audiobookOpenSearch, object: nil) } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                Button { gridMode.toggle() } label: {
+                    Image(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
+                }
+                Button { if let s = sources.first(where: { $0.id == selectedSourceID }) { loadMenus(for: s) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
-            .padding(.vertical, 8)
+            .padding(.horizontal).padding(.vertical, 8)
+            .actionSheet(isPresented: $showSourcePicker) {
+                ActionSheet(title: Text("选择书源"), buttons:
+                    sources.map { s in
+                        .default(Text(s.name)) {
+                            selectedSourceID = s.id
+                            loadMenus(for: s)
+                        }
+                    } + [.cancel(Text("取消"))])
+            }
 
             if menus.isEmpty {
                 VStack(spacing: 10) {
@@ -61,16 +79,38 @@ struct CategoryBrowserView: View {
                     .padding(.horizontal)
                 }
 
-                List {
-                    ForEach(books) { book in
-                        NavigationLink(value: BookRoute(sourceID: selectedSourceID ?? "", book: book)) {
-                            BookRow(book: book, sourceName: "")
+                Group {
+                    if gridMode {
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                                ForEach(books) { book in
+                                    NavigationLink(value: BookRoute(sourceID: selectedSourceID ?? "", book: book)) {
+                                        VStack(spacing: 6) {
+                                            CoverImage(url: book.coverUrl, sourceID: selectedSourceID ?? "", fallbackTitle: book.title)
+                                                .frame(width: 120, height: 160).clipped().cornerRadius(6)
+                                            Text(book.title).font(.caption).lineLimit(1)
+                                        }
+                                    }
+                                    .task {
+                                        if book == books.last && !nextURL.isEmpty && !loading { loadPage(url: nextURL) }
+                                    }
+                                }
+                            }.padding()
+                            if loading { ProgressView().frame(maxWidth: .infinity) }
                         }
-                        .task {
-                            if book == books.last && !nextURL.isEmpty && !loading { loadPage(url: nextURL) }
+                    } else {
+                        List {
+                            ForEach(books) { book in
+                                NavigationLink(value: BookRoute(sourceID: selectedSourceID ?? "", book: book)) {
+                                    BookRow(book: book, sourceName: "", sourceID: selectedSourceID ?? "")
+                                }
+                                .task {
+                                    if book == books.last && !nextURL.isEmpty && !loading { loadPage(url: nextURL) }
+                                }
+                            }
+                            if loading { ProgressView().frame(maxWidth: .infinity) }
                         }
                     }
-                    if loading { ProgressView().frame(maxWidth: .infinity) }
                 }
                 .navigationDestination(for: BookRoute.self) { route in
                     SourceBookDetailView(sourceID: route.sourceID, book: route.book)
@@ -144,13 +184,8 @@ struct SourceBookDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
-                    AsyncImage(url: URL(string: book.coverUrl)) { phase in
-                        switch phase {
-                        case .success(let img): img.resizable().scaledToFit()
-                        default: Color.orange.opacity(0.15).overlay(Image(systemName: "book.fill").font(.largeTitle))
-                        }
-                    }
-                    .frame(width: 100, height: 140).clipped().cornerRadius(8)
+                    CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
+                        .frame(width: 100, height: 140).clipped().cornerRadius(8)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.bold())
                         Text(book.author).font(.subheadline).foregroundColor(.secondary)

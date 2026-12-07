@@ -55,13 +55,9 @@ struct BookSettingsSheet: View {
                     .keyboardType(.URL)
                     let cover = pref.coverOverride.isEmpty ? defaultCover : pref.coverOverride
                     if !cover.isEmpty {
-                        AsyncImage(url: URL(string: cover)) { phase in
-                            switch phase {
-                            case .success(let img): img.resizable().scaledToFit()
-                            default: Color.gray.opacity(0.15).overlay(Image(systemName: "book"))
-                            }
-                        }
-                        .frame(width: 70, height: 95).clipped().cornerRadius(6)
+                        let sid = itemID.split(separator: "|").first.map(String.init) ?? ""
+                        CoverImage(url: cover, sourceID: sid, fallbackTitle: bookTitle)
+                            .frame(width: 70, height: 95).clipped().cornerRadius(6)
                     }
                 }
 

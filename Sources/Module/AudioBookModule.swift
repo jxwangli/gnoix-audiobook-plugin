@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.5.0"
+            version: "1.6.0"
         )
     }
 
@@ -40,6 +40,7 @@ public final class AudioBookModule: GnoixModule {
         ListenStatsStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         RadioStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         LocalFilesStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
         // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
         AudioFileCache.onLog = { line in
             context.logger.log(line, level: .info, tag: "音频缓存")

@@ -21,13 +21,8 @@ struct PlayerView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 // 封面
-                AsyncImage(url: URL(string: player.currentCoverURL)) { phase in
-                    switch phase {
-                    case .success(let img): img.resizable().scaledToFit()
-                    default: Color.orange.opacity(0.15).overlay(Image(systemName: "headphones.circle.fill").font(.system(size: 80)).foregroundColor(.orange))
-                    }
-                }
-                .frame(width: 200, height: 200).clipped().cornerRadius(16)
+                CoverImage(url: player.currentCoverURL, sourceID: player.currentSourceID, fallbackTitle: player.currentTitle)
+                    .frame(width: 200, height: 200).clipped().cornerRadius(16)
                 .shadow(radius: 8).padding(.top, 10)
 
                 Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)

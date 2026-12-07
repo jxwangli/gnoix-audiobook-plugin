@@ -40,7 +40,7 @@ public struct AudioBookRootView: View {
             LibraryView().tabItem { Label("书架", systemImage: "books.vertical") }.tag(0)
             DiscoverView().tabItem { Label("发现", systemImage: "square.grid.2x2") }.tag(1)
             SearchView().tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(2)
-            BookmarksView().tabItem { Label("书签", systemImage: "bookmark") }.tag(3)
+            PluginsView().tabItem { Label("插件", systemImage: "puzzlepiece.extension") }.tag(3)
             SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
         }
         .tint(accent)
@@ -75,6 +75,11 @@ public struct AudioBookRootView: View {
             listenStats.configure(dataDirectory: context.storage.dataDirectory)
             radios.configure(dataDirectory: context.storage.dataDirectory)
             localFiles.configure(dataDirectory: context.storage.dataDirectory)
+            CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
+        }
+        // 【v1.6.0】发现页搜索图标 → 切到搜索 Tab
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearch)) { _ in
+            selection = 2
         }
     }
 }

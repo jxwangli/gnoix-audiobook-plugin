@@ -75,6 +75,10 @@ public final class SstsJSEngine: @unchecked Sendable {
                 scriptObject: obj,
                 engine: self
             )
+            // 【v1.6.0】缓存是否定义了 loginUrl（用于搜索页"需验证"标记）
+            if let login = obj.objectForKeyedSubscript("loginUrl") {
+                source.hasLogin = !login.isUndefined && !login.isNull
+            }
             // 把 host 注入源对象，使 this.host.* 在源方法里可用
             if let host = ctx.objectForKeyedSubscript("host") {
                 obj.setObject(host, forKeyedSubscript: "host" as NSString)
@@ -375,6 +379,20 @@ public final class SstsJSEngine: @unchecked Sendable {
 
     func audioHeaders(_ source: SstsSource, audioUrl: String) -> [String: String]? {
         guard let v = invoke(source, method: "audioHeaders", args: [audioUrl]) else { return nil }
+        return parseHeaders(v)
+    }
+
+    /// 【v1.6.0】源是否有登录/验证入口（源脚本定义 loginUrl 即需验证）
+    func needsVerification(_ source: SstsSource) -> Bool {
+        guard let v = source.scriptObject.objectForKeyedSubscript("loginUrl") else { return false }
+        return !v.isUndefined && !v.isNull
+    }
+
+    /// 【v1.6.0】对齐 5.8.1 CoverScraper：向源脚本索取封面防盗链 header。
+    /// 源脚本约定 coverHeaders(coverUrl) -> {Referer: "..."} 或 null。
+    func coverHeaders(_ source: SstsSource, coverURL: String) -> [String: String]? {
+        guard !coverURL.isEmpty else { return nil }
+        guard let v = invoke(source, method: "coverHeaders", args: [coverURL]) else { return nil }
         return parseHeaders(v)
     }
 

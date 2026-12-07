@@ -31,6 +31,11 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var timeObserver: Any?
     private var sleepTimer: Timer?
     @Published public private(set) var currentItemID: String?
+    /// 【v1.6.0】从 itemID（sourceID||bookUrl）解析出源 ID，供封面防盗链使用
+    public var currentSourceID: String {
+        guard let id = currentItemID, let sep = id.range(of: "||") else { return "" }
+        return String(id[..<sep.lowerBound])
+    }
     private var progressStore: (() -> Void)?
     private var statusObserver: NSKeyValueObservation?
     private var playGeneration = 0   // 防止快速切换剧集时的下载竞态

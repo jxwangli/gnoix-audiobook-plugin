@@ -31,12 +31,8 @@ struct BookDetailView: View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    AsyncImage(url: URL(string: item.book.coverUrl)) { phase in
-                        switch phase {
-                        case .success(let img): img.resizable().scaledToFit()
-                        default: Color.orange.opacity(0.15).overlay(Image(systemName: "book.fill"))
-                        }
-                    }.frame(width: 80, height: 110).clipped().cornerRadius(6)
+                    CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                        .frame(width: 80, height: 110).clipped().cornerRadius(6)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.book.title).font(.headline)
                         Text(item.book.author.isEmpty ? item.sourceID : item.book.author)

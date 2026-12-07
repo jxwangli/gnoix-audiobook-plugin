@@ -19,15 +19,11 @@ struct BookRoute: Hashable {
 struct BookRow: View {
     let book: SstsBook
     let sourceName: String
+    var sourceID: String = ""
     var body: some View {
         HStack(spacing: 10) {
-            AsyncImage(url: URL(string: book.coverUrl)) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Color.gray.opacity(0.15).overlay(Image(systemName: "book"))
-                }
-            }
-            .frame(width: 44, height: 60).clipped().cornerRadius(4)
+            CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
+                .frame(width: 44, height: 60).clipped().cornerRadius(4)
             VStack(alignment: .leading, spacing: 3) {
                 Text(book.title).font(.subheadline).lineLimit(1)
                 Text(book.author.isEmpty ? sourceName : book.author).font(.caption).foregroundColor(.secondary)

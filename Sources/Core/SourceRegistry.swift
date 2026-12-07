@@ -120,7 +120,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.5.0 · 对齐5.8.1(书签/统计/下载/本地/电台/单书设置/选集/主题/账号)")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.6.0 · 对齐5.8.1(真实封面/搜索筛选统计/发现页下拉/最近播放/5Tab)")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
@@ -209,14 +209,32 @@ public final class SourceRegistry: ObservableObject {
 
     public func source(byID id: String) -> SstsSource? { allSources.first { $0.id == id } }
 
+    /// 【v1.6.0】取封面的防盗链 header（对齐 5.8.1 CoverScraper）。
+    /// 在后台 jsQueue 上调用源脚本 coverHeaders(coverUrl)。
+    public func coverHeaders(sourceID: String, coverURL: String) -> [String: String]? {
+        guard let source = source(byID: sourceID) else { return nil }
+        return source.engine.coverHeaders(source, coverURL: coverURL)
+    }
+
     // MARK: - 聚合搜索
 
     /// 多源并发搜索（各源在各自 jsQueue 上同步执行）。
     /// 关键：不能等所有源都跑完才返回——部分源会卡在 WebView/网络（最长 25 秒），
     /// 40 个源串行共用一个 JSContext，全部跑完可能要几分钟，界面一直"正在搜索…"。
     /// 改为 for-await 逐个交付：每完成一个源就立即回调 onResult，UI 首个结果即可显示。
+    /// 【v1.6.0】单个源搜索结果汇总（供搜索页统计与筛选）
+    public struct SearchOutcome {
+        public let source: SstsSource
+        public let count: Int
+        public let failed: Bool
+        public init(source: SstsSource, count: Int, failed: Bool) {
+            self.source = source; self.count = count; self.failed = failed
+        }
+    }
+
     public func aggregateSearch(keywords: String, page: Int = 1,
                                 onResult: (@MainActor (SstsSource, SstsSearchResult) -> Void)? = nil,
+                                onOutcome: (@MainActor (SearchOutcome) -> Void)? = nil,
                                 onFinish: (@MainActor () -> Void)? = nil) async {
         let sources = searchableSources
         guard !sources.isEmpty else { await MainActor.run { onFinish?() }; return }
@@ -229,20 +247,22 @@ public final class SourceRegistry: ObservableObject {
                 prepared.append((display, eng, src))
             }
         }
+        let totalSources = prepared.count
 
-        await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
+        await withTaskGroup(of: (SstsSource, SstsSearchResult, Bool).self) { group in
             for item in prepared {
                 group.addTask {
                     let result = item.engine.search(item.src, keywords: keywords, page: page)
-                    return result.books.isEmpty ? nil : (item.display, result)
+                    let failed = result.books.isEmpty
+                    return (item.display, result, failed)
                 }
             }
-            for await result in group {
-                guard let result else { continue }
-                // onResult 是 @MainActor 闭包，aggregateSearch 本身也运行在 MainActor，直接调用即可。
-                onResult?(result.0, result.1)
+            for await (source, result, failed) in group {
+                onOutcome?(SearchOutcome(source: source, count: result.books.count, failed: failed))
+                if !failed { onResult?(source, result) }
             }
         }
+        _ = totalSources
         onFinish?()
     }
 }

@@ -18,13 +18,35 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
-                        ForEach(library.items) { item in
-                            NavigationLink(value: item) {
-                                LibraryRow(item: item)
+                        // 【v1.6.0】最近播放（对齐 5.8.1）：有播放记录的书
+                        let recent = library.items.filter { !$0.lastPlayedEpisodeURL.isEmpty }
+                        if !recent.isEmpty {
+                            Section("最近播放") {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 12) {
+                                        ForEach(recent.prefix(10)) { item in
+                                            NavigationLink(value: item) {
+                                                VStack(spacing: 5) {
+                                                    CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                                                        .frame(width: 70, height: 95).clipped().cornerRadius(5)
+                                                    Text(item.book.title).font(.caption2).lineLimit(1)
+                                                        .frame(width: 70)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) { library.remove(item) } label: {
-                                    Label("移除", systemImage: "trash")
+                        }
+                        Section("全部书籍（\(library.items.count)）") {
+                            ForEach(library.items) { item in
+                                NavigationLink(value: item) {
+                                    LibraryRow(item: item)
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) { library.remove(item) } label: {
+                                        Label("移除", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
@@ -45,13 +67,8 @@ struct LibraryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: item.book.coverUrl)) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Color.orange.opacity(0.15).overlay(Image(systemName: "book.fill").foregroundColor(.orange))
-                }
-            }
-            .frame(width: 52, height: 70).clipped().cornerRadius(6)
+            CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                .frame(width: 52, height: 70).clipped().cornerRadius(6)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.book.title).font(.headline).lineLimit(1)

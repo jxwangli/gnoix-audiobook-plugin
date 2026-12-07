@@ -62,13 +62,13 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.5.0").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.6.0").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("本次更新") {
-                Text("• 独立书签页，支持编辑备注与跳转\n• 收听统计（今日/本周/累计）\n• 下载管理、本地音频导入\n• 我的电台、单书设置、自定义封面\n• 外观主题色与深浅模式\n• 账号登录、选集面板")
+                Text("• 真实封面（按源脚本 Referer 抓取，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记\n• 发现页：源下拉 / 网格切换 / 刷新\n• 书架：最近播放\n• 主 Tab 改回官方：书架/发现/搜索/插件/设置\n• 书签/统计/下载/本地/电台/单书设置/选集/主题/账号")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("功能说明") {

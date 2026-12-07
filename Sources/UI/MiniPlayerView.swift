@@ -10,13 +10,8 @@ struct MiniPlayerView: View {
     var body: some View {
         HStack(spacing: 10) {
             // 封面
-            AsyncImage(url: URL(string: player.currentCoverURL)) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Color.orange.opacity(0.18).overlay(Image(systemName: "headphones").foregroundColor(.orange))
-                }
-            }
-            .frame(width: 40, height: 40).clipped().cornerRadius(5)
+            CoverImage(url: player.currentCoverURL, sourceID: player.currentSourceID, fallbackTitle: player.currentTitle)
+                .frame(width: 40, height: 40).clipped().cornerRadius(5)
 
             // 标题 + 进度
             VStack(alignment: .leading, spacing: 3) {
