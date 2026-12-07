@@ -120,7 +120,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.0 · 对齐5.8.1(自动续播/封面防盗链/懒加载目录/迷你条避让页签)")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.2.0 · 对齐5.8.1(迷你条独立行不挡页签/封面多Referer重试/详情页开始播放+三行信息+分段标签+下载图标)")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
@@ -208,6 +208,14 @@ public final class SourceRegistry: ObservableObject {
     }
 
     public func source(byID id: String) -> SstsSource? { allSources.first { $0.id == id } }
+
+    /// 【v1.2.0】单源搜索：返回该源对关键词的搜索结果。
+    /// 供书籍详情页封面兜底——念音网等 guoguo 系的 bookDetail 不返回封面，
+    /// 只有 search/categoryPage 的 img.absUrl('src') 才有真实封面地址。
+    public func search(sourceID: String, keywords: String, page: Int = 1) -> SstsSearchResult {
+        guard let source = source(byID: sourceID) else { return SstsSearchResult() }
+        return source.engine.search(source, keywords: keywords, page: page)
+    }
 
     /// 【v1.6.0】取封面的防盗链 header（对齐 5.8.1 CoverScraper）。
     /// 在后台 jsQueue 上调用源脚本 coverHeaders(coverUrl)。

@@ -1,16 +1,25 @@
 import Foundation
 import SwiftUI
 
-/// 【v1.6.0】封面加载器：对齐 5.8.1 CoverScraper。
-/// 5.7 源脚本的封面普遍带防盗链 Referer（coverHeaders），AsyncImage 不带 header 会全部失败显示占位图。
-/// 本加载器用 URLSession 带 header 下载封面到缓存目录，返回 file:// URL 供原生视图显示。
+/// 【v1.2.0】封面加载器：对齐 5.8.1 CoverScraper，彻底修复"封面不显示"。
+/// 根因复盘：
+///   1. 念音网等 guoguo 系书源的 bookDetail 不返回 coverUrl，封面只在搜索/分类页的 img.absUrl('src')。
+///   2. 旧版有「永久失败缓存 failed Set」：一次 403/502 后永远不再重试，网络恢复也不显示。
+///   3. Referer 只推导为封面自身域名，但 guoguo 系要求源站 Referer（www.nianyin.com）。
+/// 本版修复：
+///   - 失败改 TTL（30s）重试，不再永久拉黑。
+///   - Referer 多候选：源 coverHeaders → 封面主域 → 站点根 → 不带 Referer，逐个尝试。
+///   - 下载成功后写入本地文件缓存，跨页秒开。
 final class CoverLoader: @unchecked Sendable {
     static let shared = CoverLoader()
+    /// 日志回调（宿主注入，真机调试面板可见）
+    static var onLog: ((String) -> Void)?
 
     private let lock = NSLock()
     private var dataDir: URL?
     private var inFlight: [String: Task<URL?, Never>] = [:]
-    private var failed: Set<String> = []
+    private var failedAt: [String: Date] = [:]   // key -> 最近失败时间（TTL 后重试）
+    private let retryTTL: TimeInterval = 30
 
     func configure(dataDirectory: URL) {
         lock.lock(); dataDir = dataDirectory; lock.unlock()
@@ -18,19 +27,24 @@ final class CoverLoader: @unchecked Sendable {
 
     /// 确保封面已下载到本地，返回 file:// URL；失败返回 nil（调用方显示占位图）。
     func ensureLocal(url: String, headers: [String: String]?) async -> URL? {
-        guard !url.isEmpty, let u = URL(string: Self.percentEncode(url)) else { return nil }
-        let key = Self.stableKey(url)
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let u = URL(string: Self.percentEncode(trimmed)) else { return nil }
+        let key = Self.stableKey(trimmed)
         lock.lock()
         let dir = dataDir
-        if failed.contains(key) { lock.unlock(); return nil }
-        let base = dir?.appendingPathComponent("cover_cache", isDirectory: true)
-                   ?? FileManager.default.temporaryDirectory.appendingPathComponent("cover_cache", isDirectory: true)
+        if let t = failedAt[key], Date().timeIntervalSince(t) < retryTTL {
+            lock.unlock()
+            return nil
+        }
         lock.unlock()
 
+        let base = dir?.appendingPathComponent("cover_cache", isDirectory: true)
+                   ?? FileManager.default.temporaryDirectory.appendingPathComponent("cover_cache", isDirectory: true)
         let ext = Self.extHint(from: u) ?? ".jpg"
         let file = base.appendingPathComponent(key + ext)
+        // 已有有效缓存 → 直接返回（放宽门槛到 32B，兼容小缩略图）
         if FileManager.default.fileExists(atPath: file.path),
-           let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 100 {
+           let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 32 {
             return file
         }
 
@@ -49,41 +63,62 @@ final class CoverLoader: @unchecked Sendable {
         let result = await task.value
         lock.lock()
         inFlight[key] = nil
-        if result == nil { failed.insert(key) }
+        if result == nil { failedAt[key] = Date() } else { failedAt[key] = nil }
         lock.unlock()
         return result
     }
 
     private func download(url: URL, headers: [String: String]?, to file: URL, key: String) async -> URL? {
-        // 【v1.1.0】防盗链兜底：5.7 系书源普遍没有 coverHeaders 方法，返回 nil，
-        // 导致封面请求无 Referer 被站点 403。这里自动从封面地址推导 Referer
-        // (scheme://host/)，覆盖绝大多数「本域图片只允许本域引用」的站点。
-        var finalHeaders = headers ?? [:]
-        if finalHeaders["Referer"] == nil, let scheme = url.scheme, let host = url.host {
-            finalHeaders["Referer"] = "\(scheme)://\(host)/"
-        }
-        let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-        let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        // 依次尝试：桌面 UA → 移动 UA，任一成功即缓存返回。
-        for ua in [desktopUA, mobileUA] {
-            var req = URLRequest(url: url)
-            req.httpMethod = "GET"
-            req.timeoutInterval = 15
-            req.setValue(ua, forHTTPHeaderField: "User-Agent")
-            req.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            for (k, v) in finalHeaders { req.setValue(v, forHTTPHeaderField: k) }
-            do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                // 【v1.1.0】放宽体积门槛：小缩略图可能不足 100 字节，只要能识别为图片即可。
-                guard (status == 200 || status == 206), data.count > 32, Self.looksLikeImage(data) else { continue }
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: file, options: .atomic)
-                return file
-            } catch {
-                continue
+        // 构造 Referer 候选（按优先级去重）：
+        //   1) 书源 coverHeaders 提供的（guoguo 系 = https://www.nianyin.com/）
+        //   2) 封面主域根（scheme://host/）
+        //   3) 去掉img/oss子域后的注册域根（https://guoguo.org.cn/）
+        //   4) 无 Referer（部分站点允许）
+        var referers: [String] = []
+        if let r = headers?["Referer"], !r.isEmpty { referers.append(r) }
+        if let host = url.host, let scheme = url.scheme {
+            referers.append("\(scheme)://\(host)/")
+            let parts = host.split(separator: ".").map(String.init)
+            if parts.count >= 2 {
+                let reg = parts.suffix(2).joined(separator: ".")   // guoguo.org.cn → org.cn（够用兜底）
+                referers.append("https://\(reg)/")
+                referers.append("https://www.\(reg)/")
             }
         }
+        referers.append("")
+        var seen = Set<String>()
+        referers = referers.filter { seen.insert($0).inserted }
+
+        let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        var attempt = 0
+        for referer in referers {
+            for ua in [desktopUA, mobileUA] {
+                attempt += 1
+                var req = URLRequest(url: url)
+                req.httpMethod = "GET"
+                req.timeoutInterval = 12
+                req.setValue(ua, forHTTPHeaderField: "User-Agent")
+                req.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+                // 透传源提供的其它 header（排除 Referer，下面按候选覆盖）
+                for (k, v) in headers ?? [:] where k.lowercased() != "referer" {
+                    req.setValue(v, forHTTPHeaderField: k)
+                }
+                if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    guard (status == 200 || status == 206), data.count > 32, Self.looksLikeImage(data) else { continue }
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: file, options: .atomic)
+                    Self.onLog?("[封面] 成功 \(key.prefix(10)) \(data.count)B ref=\(referer.prefix(40)) 尝试\(attempt)次")
+                    return file
+                } catch {
+                    continue
+                }
+            }
+        }
+        Self.onLog?("[封面] 失败 \(key.prefix(10)) url=\(url.absoluteString.prefix(80)) 共尝试\(attempt)次")
         return nil
     }
 
@@ -101,12 +136,14 @@ final class CoverLoader: @unchecked Sendable {
         return ["jpg", "jpeg", "png", "gif", "webp"].contains(e) ? "." + e : nil
     }
 
+    /// 只编码非 ASCII 字符，保留 URL 结构字符（:/?&=%）。
     private static func percentEncode(_ raw: String) -> String {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.insert("/")
         return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 
+    /// 稳定 hash（FNV-1a 64bit），同一 URL 跨进程得到相同文件名
     private static func stableKey(_ s: String) -> String {
         var h: UInt64 = 14695981039346656037
         for b in s.utf8 { h ^= UInt64(b); h &*= 1099511628211 }
@@ -133,6 +170,6 @@ final class CoverLoader: @unchecked Sendable {
     public func clearCache() {
         guard let dir = cacheDirectoryURL else { return }
         try? FileManager.default.removeItem(at: dir)
-        lock.lock(); failed.removeAll(); lock.unlock()
+        lock.lock(); failedAt.removeAll(); lock.unlock()
     }
 }

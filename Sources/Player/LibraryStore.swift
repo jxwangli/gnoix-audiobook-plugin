@@ -11,8 +11,17 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
     public var lastPlayedEpisodeURL: String
     public var addedAt: Date
     public var isFinished: Bool
-    public var category: String = ""        // 【v1.7.0】书架分类（对齐 5.8.1 BookRecord.category），""=未分类
-    public var lastPlayedAt: Date?          // 【v1.7.0】最近播放排序（对齐 5.8.1 BookRecord.lastPlayed）
+    public var category: String = ""        // 书架分类（对齐 5.8.1 BookRecord.category），""=未分类
+    public var lastPlayedAt: Date?          // 最近播放排序（对齐 5.8.1 BookRecord.lastPlayed）
+
+    /// 【v1.2.0】官方详情页状态文案：完结/连载 + 已完成进度
+    public var statusText: String {
+        var parts: [String] = []
+        if isFinished { parts.append("已完结") }
+        else if !book.status.isEmpty { parts.append(book.status) }
+        if parts.isEmpty { parts.append("连载中") }
+        return parts.joined()
+    }
 
     public init(sourceID: String, book: SstsBook, episodes: [SstsEpisode] = [],
                 episodeProgress: [String: TimeInterval] = [:], lastPlayedEpisodeURL: String = "",

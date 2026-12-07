@@ -1,17 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// 【v1.6.0】通用封面视图：对齐 5.8.1 CoverScraper。
-/// 由于 5.7 源封面普遍需要 Referer 防盗链，直接用 AsyncImage 会全部失败显示占位图。
-/// 本视图先从 registry 取源脚本的 coverHeaders，带 header 下载封面到本地缓存后显示。
-/// 失败时显示渐变色 + 书名首字的占位封面（对齐官方无封面时的表现）。
+/// 【v1.2.0】通用封面视图：对齐 5.8.1 CoverScraper。
+/// 修复封面不显示：
+///   - 详情页/书架可能先以空 coverUrl 出现，随后异步拿到真实封面；用 .task(id:) 监听 url 变化重新加载。
+///   - 带源 coverHeaders + 多 Referer 兜底下载（见 CoverLoader）。
+///   - 失败显示渐变 + 书名首字占位（对齐官方无封面表现）。
 struct CoverImage: View {
     let url: String
     let sourceID: String
     let fallbackTitle: String
     @EnvironmentObject private var registry: SourceRegistry
-    @State private var localURL: URL?
-    @State private var loaded = false
+    @State private var image: UIImage?
+    @State private var currentKey = ""
 
     init(url: String, sourceID: String = "", fallbackTitle: String = "") {
         self.url = url
@@ -21,24 +22,25 @@ struct CoverImage: View {
 
     var body: some View {
         ZStack {
-            if let localURL {
-                Image(uiImage: UIImage(contentsOfFile: localURL.path) ?? UIImage())
-                    .resizable()
-                    .scaledToFill()
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 placeholder
             }
         }
+        // url 变化（如详情页异步拿到真实封面）会重新触发；key 相同则跳过重复解码
         .task(id: url) {
-            guard !url.isEmpty else { loaded = true; return }
-            localURL = nil
-            // 先取源脚本提供的防盗链 header，再带 header 下载封面
-            let headers = sourceID.isEmpty ? nil : registry.coverHeaders(sourceID: sourceID, coverURL: url)
-            let local = await CoverLoader.shared.ensureLocal(url: url, headers: headers)
-            if let local {
-                localURL = local
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { image = nil; return }
+            let key = trimmed
+            if currentKey == key, image != nil { return }
+            let headers = sourceID.isEmpty ? nil : registry.coverHeaders(sourceID: sourceID, coverURL: trimmed)
+            let local = await CoverLoader.shared.ensureLocal(url: trimmed, headers: headers)
+            if let local, let img = UIImage(contentsOfFile: local.path) {
+                await MainActor.run { currentKey = key; image = img }
+            } else {
+                await MainActor.run { image = nil }
             }
-            loaded = true
         }
     }
 

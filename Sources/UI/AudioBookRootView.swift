@@ -37,21 +37,26 @@ public struct AudioBookRootView: View {
     }
 
     public var body: some View {
-        TabView(selection: $selection) {
-            LibraryView().tabItem { Label("书架", systemImage: "books.vertical") }.tag(0)
-            DiscoverView().tabItem { Label("发现", systemImage: "square.grid.2x2") }.tag(1)
-            SearchView().tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(2)
-            PluginsView().tabItem { Label("插件", systemImage: "puzzlepiece.extension") }.tag(3)
-            SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
+        // 【v1.2.0】修复迷你条挡页签：
+        // 旧版用 .safeAreaInset(edge:.bottom) 加在 TabView 外部，SwiftUI 把 inset 视图
+        // 叠在 TabView 的 TabBar 之上，真机上表现为迷你条压住插件的 5 个页签。
+        // 改为 VStack：TabView 与迷你条各占独立一行，迷你条在页签「上方」，绝不遮挡。
+        VStack(spacing: 0) {
+            TabView(selection: $selection) {
+                LibraryView().tabItem { Label("书架", systemImage: "books.vertical") }.tag(0)
+                DiscoverView().tabItem { Label("发现", systemImage: "square.grid.2x2") }.tag(1)
+                SearchView().tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(2)
+                PluginsView().tabItem { Label("插件", systemImage: "puzzlepiece.extension") }.tag(3)
+                SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
+            }
+            // 有播放内容且全屏未展开时，在页签上方显示迷你条（独立行，不覆盖）
+            if !player.currentURL.isEmpty && !player.isPlayerExpanded {
+                MiniPlayerView()
+                    .transition(.move(edge: .bottom))
+            }
         }
         .tint(accent)
         .preferredColorScheme(scheme)
-        // MiniPlayer 悬浮在 TabBar 上方：有播放内容且全屏未展开时显示
-        .safeAreaInset(edge: .bottom) {
-            if !player.currentURL.isEmpty && !player.isPlayerExpanded {
-                MiniPlayerView()
-            }
-        }
         .fullScreenCover(isPresented: $player.isPlayerExpanded) {
             PlayerView()
                 .environmentObject(registry)

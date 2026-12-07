@@ -46,11 +46,10 @@ struct MiniPlayerView: View {
             }
             .buttonStyle(.plain)
         }
-        // 【v1.1.0】更紧凑 + 悬浮圆角，避免贴住底部页签造成「页签被挡」观感
-        .padding(.horizontal, 12).padding(.vertical, 5)
+        // 【v1.2.0】独立成行（在 TabView 页签上方），无需悬浮避让，紧凑贴合即可
+        .padding(.horizontal, 12).padding(.vertical, 6)
         .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 8).padding(.bottom, 4)
+        .overlay(alignment: .top) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { player.isPlayerExpanded = true }
     }

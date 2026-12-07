@@ -22,9 +22,15 @@ struct BookDetailView: View {
     @EnvironmentObject private var settings: AppSettingsStore
     @State private var reversed = false
     @State private var showBookSettings = false
-    @State private var chapterFilter = ""   // 【v1.7.0】官方：筛选章节标题
-    @State private var detailCoverUrl = ""  // 【v1.1.0】bookDetail 返回的真实封面
-    @State private var initialEpisodes = 120 // 【v1.1.0】分批显示，滚动到底再扩容，避免 3977 集一次性渲染
+    @State private var chapterFilter = ""   // 官方：筛选章节标题
+    @State private var detailCoverUrl = ""
+    @State private var detailArtist = ""    // 【v1.2.0】官方：演播
+    @State private var showSearch = false
+    @State private var downloaded: Set<String> = []
+    @State private var initialEpisodes = 120 // 分批显示，滚动到底再扩容
+
+    private var sourceName: String { registry.source(byID: item.sourceID)?.name ?? item.sourceID }
+    private var effectiveCover: String { detailCoverUrl.isEmpty ? item.book.coverUrl : detailCoverUrl }
 
     /// 【v1.1.0】预览取前 N 集：List 虽懒加载，但 3977 行的 enumerated 数组与正文构建仍拖慢首屏。
     /// 用 lazy + prefix 避免整表复制/过滤，滚动到底再扩容。
@@ -47,19 +53,35 @@ struct BookDetailView: View {
 
     var body: some View {
         List {
+            // 顶部：封面 + 作者/演播/状态三行 + 来源胶囊（对齐官方 5.8.1）
             Section {
                 HStack(spacing: 14) {
-                    CoverImage(url: detailCoverUrl.isEmpty ? item.book.coverUrl : detailCoverUrl,
-                               sourceID: item.sourceID, fallbackTitle: item.book.title)
-                        .frame(width: 80, height: 110).clipped().cornerRadius(6)
+                    CoverImage(url: effectiveCover, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                        .frame(width: 84, height: 118).clipped().cornerRadius(6)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.book.title).font(.headline)
-                        Text(item.book.author.isEmpty ? item.sourceID : item.book.author)
-                            .font(.caption).foregroundColor(.secondary)
-                        Text("共 \(item.episodes.count) 集" + (item.isFinished ? " · 已完结" : ""))
-                            .font(.caption2).foregroundColor(.secondary)
+                        Text(item.book.title).font(.headline).lineLimit(2)
+                        bookInfoRow("作者", item.book.author)
+                        bookInfoRow("演播", detailArtist.isEmpty ? item.book.artist : detailArtist)
+                        bookInfoRow("状态", item.statusText)
+                        HStack(spacing: 3) {
+                            Image(systemName: "link.circle.fill").font(.caption2)
+                            Text(sourceName).font(.caption2.weight(.medium))
+                        }
+                        .foregroundColor(.orange)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.14)).cornerRadius(10)
                     }
                 }
+                // 官方：开始播放大按钮
+                Button {
+                    if let ep = orderedEpisodes.first { Task { await playEpisode(ep) } }
+                } label: {
+                    HStack(spacing: 8) { Image(systemName: "play.fill"); Text("开始播放") }
+                        .font(.subheadline.bold()).foregroundColor(.white)
+                        .frame(maxWidth: .infinity).frame(height: 40).background(Color.orange).cornerRadius(10)
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
             Section {
                 Button { reversed.toggle() } label: {
@@ -68,29 +90,39 @@ struct BookDetailView: View {
                 Button { showBookSettings = true } label: {
                     Label("本书设置", systemImage: "gearshape")
                 }
-                // 【v1.7.0】官方：筛选章节标题
-                TextField("筛选章节标题", text: $chapterFilter)
-                    .textFieldStyle(.roundedBorder)
+                Button { showSearch.toggle() } label: {
+                    Label(showSearch ? "收起搜索" : "搜索章节", systemImage: "magnifyingglass")
+                }
+                if showSearch {
+                    TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
+                }
             }
             Section("目录（\(totalEpisodes) 集）") {
                 if orderedEpisodes.isEmpty {
                     Text("没有匹配的章节").font(.caption).foregroundColor(.secondary)
                 }
                 ForEach(Array(orderedEpisodes.enumerated()), id: \.element.id) { idx, ep in
-                    Button {
-                        Task { await playEpisode(ep) }
-                    } label: {
-                        HStack {
-                            Image(systemName: player.currentEpisodeURL == ep.url && player.isPlaying ? "pause.circle.fill" : "play.circle")
-                                .foregroundColor(.orange)
-                            Text("\(idx + 1). \(ep.title)").font(.subheadline).foregroundColor(.primary).lineLimit(1)
-                            Spacer()
-                            let p = item.episodeProgress[ep.url] ?? 0
-                            if p > 0 { Text("已听 \(Int(p))s").font(.caption2).foregroundColor(.secondary) }
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await playEpisode(ep) }
+                        } label: {
+                            HStack {
+                                Image(systemName: player.currentEpisodeURL == ep.url && player.isPlaying ? "pause.circle.fill" : "play.circle")
+                                    .foregroundColor(.orange)
+                                Text("\(idx + 1). \(ep.title)").font(.subheadline).foregroundColor(.primary).lineLimit(1)
+                                Spacer()
+                                let p = item.episodeProgress[ep.url] ?? 0
+                                if p > 0 { Text("已听 \(Int(p))s").font(.caption2).foregroundColor(.secondary) }
+                            }
                         }
+                        .buttonStyle(.plain)
+                        // 【v1.2.0】官方：每集下载图标
+                        Button { Task { await downloadEpisode(ep) } } label: {
+                            Image(systemName: downloaded.contains(ep.url) ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                .foregroundColor(downloaded.contains(ep.url) ? .green : .secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    // 【v1.1.0】滚动到接近末尾时再扩容一批，丝滑加载长目录
                     .task {
                         if idx == orderedEpisodes.count - 1 && initialEpisodes < totalEpisodes {
                             initialEpisodes = min(initialEpisodes + 120, totalEpisodes)
@@ -113,21 +145,50 @@ struct BookDetailView: View {
         }
     }
 
-    /// 【v1.1.0】进入详情页时后台拉真实封面：列表页 coverUrl 常为空/缩略，
-    /// 只有 bookDetail 才带回正式封面。拿到后本地显示并回写书架，下次直接可用。
+    private func bookInfoRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption2).foregroundColor(.secondary)
+            Text(value.isEmpty ? "—" : value).font(.caption2).lineLimit(1)
+        }
+    }
+
+    /// 【v1.2.0】进入详情页后台拉真实封面/演播：guoguo 系 bookDetail 不返回封面，
+    /// 此时用书名单源搜索兜底（search 的 img.absUrl('src') 才有真实封面）。拿到回写书架。
     private func loadRealCover() async {
         guard let source = registry.source(byID: item.sourceID) else { return }
         let bookURL = item.book.bookUrl
         let itemID = item.id
+        let title = item.book.title
+        let cover = item.book.coverUrl
         let detail = await Task.detached {
             source.engine.bookDetail(source, bookUrl: bookURL, loadEpisodes: false)
         }.value
-        if !detail.coverUrl.isEmpty {
-            await MainActor.run {
-                detailCoverUrl = detail.coverUrl
-                library.updateCover(itemID: itemID, coverURL: detail.coverUrl)
+        var foundCover = detail.coverUrl
+        let artist = detail.artist.isEmpty ? "" : detail.artist
+        if foundCover.isEmpty && cover.isEmpty {
+            foundCover = await Task.detached {
+                let res = source.engine.search(source, keywords: title, page: 1)
+                if let exact = res.books.first(where: { $0.bookUrl == bookURL }), !exact.coverUrl.isEmpty { return exact.coverUrl }
+                return res.books.first(where: { !$0.coverUrl.isEmpty })?.coverUrl ?? ""
+            }.value
+        }
+        let finalCover = foundCover
+        await MainActor.run {
+            if !artist.isEmpty { detailArtist = artist }
+            if !finalCover.isEmpty {
+                detailCoverUrl = finalCover
+                library.updateCover(itemID: itemID, coverURL: finalCover)
             }
         }
+    }
+
+    /// 【v1.2.0】单集下载
+    private func downloadEpisode(_ ep: SstsEpisode) async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        guard !info.url.isEmpty else { return }
+        let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+        if local != nil { await MainActor.run { downloaded.insert(ep.url) } }
     }
 
     private func playEpisode(_ ep: SstsEpisode) async {
