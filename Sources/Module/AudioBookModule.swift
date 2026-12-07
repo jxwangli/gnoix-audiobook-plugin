@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.7.0"
+            version: "1.8.0"
         )
     }
 
@@ -41,6 +41,36 @@ public final class AudioBookModule: GnoixModule {
         RadioStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         LocalFilesStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
+
+        // 【v1.8.0】注入「下一集」解析器：从书架当前书的 episodes 找到下一集，解析音频地址并播放。
+        // 这样 MiniPlayer 的下一集按钮、播完自动续播、播放页下一集按钮三处共用同一逻辑，
+        // 不再依赖某个详情页是否打开。
+        let player = AudioPlayerManager.shared
+        player.adjacentProvider = { itemID, episodeURL, delta in
+            guard let itemID, let episodeURL,
+                  let item = LibraryStore.shared.items.first(where: { $0.id == itemID }),
+                  let idx = item.episodes.firstIndex(where: { $0.url == episodeURL }) else { return nil }
+            let target = idx + delta
+            guard item.episodes.indices.contains(target) else { return nil }
+            let next = item.episodes[target]
+            guard let source = SourceRegistry.shared.source(byID: item.sourceID) else { return nil }
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: next.url) }.value
+            let pref = BookPrefsStore.shared.pref(for: itemID)
+            let cover = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
+            let resume = LibraryStore.shared.progress(for: itemID, episodeURL: next.url)
+            return AutoNextEpisode(url: info.url, title: next.title, headers: info.headers,
+                                   itemID: itemID, episodeURL: next.url, coverURL: cover,
+                                   resumeAt: resume, speed: pref.speed, sourceID: item.sourceID)
+        }
+        player.episodeContextProvider = { itemID, episodeURL in
+            guard let itemID, let episodeURL,
+                  let item = LibraryStore.shared.items.first(where: { $0.id == itemID }),
+                  let idx = item.episodes.firstIndex(where: { $0.url == episodeURL }) else {
+                return (0, 0, false)
+            }
+            return (idx + 1, item.episodes.count, idx + 1 < item.episodes.count)
+        }
+
         // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
         AudioFileCache.onLog = { line in
             context.logger.log(line, level: .info, tag: "音频缓存")

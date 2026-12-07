@@ -62,7 +62,7 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.7.0").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.8.0").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)

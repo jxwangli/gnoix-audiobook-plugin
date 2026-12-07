@@ -18,6 +18,7 @@ public struct AudioBookRootView: View {
     @EnvironmentObject private var localFiles: LocalFilesStore
     private let context: GnoixModuleContext
     @State private var selection = 0
+    @State private var didAutoLaunch = false   // 【v1.8.0】「打开应用自动播放」只触发一次
 
     public init(context: GnoixModuleContext) { self.context = context }
 
@@ -78,10 +79,34 @@ public struct AudioBookRootView: View {
             CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
             // 【v1.7.0】注入缓存上限（MB→字节）
             AudioFileCache.limitBytes = settings.cacheLimitMB > 0 ? Int64(settings.cacheLimitMB) * 1024 * 1024 : 0
+            // 【v1.8.0】打开应用后自动播放：恢复最近播放的书并从断点续播
+            if !didAutoLaunch {
+                didAutoLaunch = true
+                autoResumeLastPlayback()
+            }
         }
         // 【v1.6.0】发现页搜索图标 → 切到搜索 Tab
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearch)) { _ in
             selection = 2
+        }
+    }
+
+    /// 【v1.8.0】打开应用后自动播放：满足开关且当前没有在播放时，从最近播放的书断点续播。
+    private func autoResumeLastPlayback() {
+        guard settings.autoPlayOnLaunch, player.currentURL.isEmpty,
+              let item = library.recentlyPlayed.first,
+              !item.lastPlayedEpisodeURL.isEmpty,
+              let source = registry.source(byID: item.sourceID) else { return }
+        let epURL = item.lastPlayedEpisodeURL
+        let ep = item.episodes.first { $0.url == epURL }
+        let resume = library.progress(for: item.id, episodeURL: epURL)
+        let pref = bookPrefs.pref(for: item.id)
+        let cover = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
+        Task { @MainActor in
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: epURL) }.value
+            player.play(url: info.url, title: ep?.title ?? item.book.title, headers: info.headers,
+                        itemID: item.id, episodeURL: epURL, resumeAt: resume, coverURL: cover)
+            if pref.speed > 0 { player.setRate(pref.speed) }
         }
     }
 }

@@ -27,6 +27,11 @@ struct PlayerView: View {
 
                 Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
                     .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2)
+                // 【v1.8.0】集数显示（第 N / 共 M 集）
+                if player.episodeCount > 0 {
+                    Text("第 \(player.episodeIndex) / \(player.episodeCount) 集")
+                        .font(.caption).foregroundColor(.orange)
+                }
                 if player.isBuffering {
                     HStack(spacing: 6) { ProgressView(); Text("正在下载音频…").font(.caption).foregroundColor(.secondary) }
                 }
@@ -60,12 +65,23 @@ struct PlayerView: View {
                 }
 
                 // 工具栏：对齐 5.8.1 的 Sheet 入口
+                // 【v1.8.0】新增上一集/下一集，走播放器统一队列（自动续播同链路）
                 HStack(spacing: 0) {
+                    ToolButton(system: "backward.end.fill", title: "上一集") {
+                        Task { await playAdjacent(delta: -1) }
+                    }
+                    ToolButton(system: "forward.end.fill", title: "下一集") {
+                        Task { await playAdjacent(delta: 1) }
+                    }
                     ToolButton(system: "bookmark", title: "书签") { showBookmarks = true }
                     ToolButton(system: "timer", title: player.sleepTimerRemaining.map { "\($0 / 60)分" } ?? "定时") { showSleep = true }
                     ToolButton(system: "speedometer", title: String(format: "%.1fx", player.rate)) { showSpeed = true }
-                    ToolButton(system: "speaker.wave.2", title: "音量") { showVolume = true }
                     ToolButton(system: "list.bullet", title: "选集") { showEpisodes = true }
+                }
+                .padding(.horizontal)
+                // 【v1.8.0】音量与快捷记书签移到次行，避免工具栏拥挤
+                HStack(spacing: 0) {
+                    ToolButton(system: "speaker.wave.2", title: "音量") { showVolume = true }
                     ToolButton(system: "bookmark.fill", title: "记书签") { addBookmark() }
                 }
                 .padding(.horizontal)
@@ -84,7 +100,13 @@ struct PlayerView: View {
             .sheet(isPresented: $showSpeed) { SpeedSheet().environmentObject(player) }
             .sheet(isPresented: $showVolume) { VolumeSheet().environmentObject(player) }
             .sheet(isPresented: $showSleep) { SleepTimerSheet().environmentObject(player) }
-            .sheet(isPresented: $showBookmarks) { BookmarkSheet().environmentObject(player).environmentObject(bookmarks) }
+            .sheet(isPresented: $showBookmarks) {
+                BookmarkSheet()
+                    .environmentObject(player)
+                    .environmentObject(bookmarks)
+                    .environmentObject(library)
+                    .environmentObject(registry)
+            }
             .sheet(isPresented: $showEpisodes) {
                 EpisodeListSheet()
                     .environmentObject(player)
@@ -99,6 +121,11 @@ struct PlayerView: View {
                 if player.rate == 1.0 && settings.defaultSpeed != 1.0 { player.setRate(settings.defaultSpeed) }
             }
         }
+    }
+
+    /// 【v1.8.0】上一集/下一集：走播放器统一队列（与播完自动续播同一链路）
+    private func playAdjacent(delta: Int) async {
+        await player.playAdjacent(delta: delta)
     }
 
     private func addBookmark() {
@@ -235,6 +262,8 @@ struct SleepTimerSheet: View {
 struct BookmarkSheet: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var bookmarks: BookmarksStore
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var registry: SourceRegistry
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -252,8 +281,7 @@ struct BookmarkSheet: View {
                         ForEach(bookmarks.items) { bm in
                             Button {
                                 Task { @MainActor in
-                                    player.currentTitle = bm.episodeTitle
-                                    await player.seek(to: bm.seconds)
+                                    await jumpToBookmark(bm)
                                     dismiss()
                                 }
                             } label: {
@@ -282,6 +310,28 @@ struct BookmarkSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// 【v1.8.0】书签跨集跳转：同一集直接 seek；其他集重新解析音频并续播到书签位置
+    private func jumpToBookmark(_ bm: Bookmark) async {
+        if player.currentEpisodeURL == bm.episodeURL && !player.currentURL.isEmpty {
+            await player.seek(to: bm.seconds)
+            return
+        }
+        guard let item = library.items.first(where: { $0.id == bm.bookID }),
+              let source = registry.source(byID: item.sourceID) else {
+            // 找不到对应书（可能已移出书架）：至少给出提示
+            player.currentTitle = bm.episodeTitle
+            await player.seek(to: bm.seconds)
+            return
+        }
+        let ep = item.episodes.first { $0.url == bm.episodeURL }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: bm.episodeURL) }.value
+        let pref = BookPrefsStore.shared.pref(for: item.id)
+        let cover = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
+        player.play(url: info.url, title: ep?.title ?? bm.episodeTitle, headers: info.headers,
+                    itemID: item.id, episodeURL: bm.episodeURL, resumeAt: bm.seconds, coverURL: cover)
+        if pref.speed > 0 { player.setRate(pref.speed) }
     }
 
     private func formatTime(_ t: TimeInterval) -> String {

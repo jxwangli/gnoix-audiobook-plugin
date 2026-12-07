@@ -211,7 +211,7 @@ struct SourceBookDetailView: View {
 
                 if loading { ProgressView() } else {
                     ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, ep in
-                        EpisodeRow(episode: ep, index: idx, sourceID: sourceID, book: book)
+                        EpisodeRow(episode: ep, index: idx, sourceID: sourceID, book: book, allEpisodes: episodes)
                     }
                 }
             }
@@ -220,28 +220,8 @@ struct SourceBookDetailView: View {
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadDetail() }
-        .onReceive(NotificationCenter.default.publisher(for: .audiobookNextEpisode)) { _ in
-            playNextEpisode()
-        }
-    }
-
-    /// 迷你播放器「下一集」：从当前播放分集往后找一集
-    private func playNextEpisode() {
-        guard let current = player.currentEpisodeURL,
-              let idx = episodes.firstIndex(where: { $0.url == current }),
-              idx + 1 < episodes.count else { return }
-        let next = episodes[idx + 1]
-        Task {
-            guard let source = registry.source(byID: sourceID) else { return }
-            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: next.url) }.value
-            let itemID = "\(sourceID)||\(book.bookUrl)"
-            let resume = library.progress(for: itemID, episodeURL: next.url)
-            await MainActor.run {
-                player.play(url: info.url, title: next.title, headers: info.headers,
-                            itemID: itemID, episodeURL: next.url, resumeAt: resume,
-                            coverURL: book.coverUrl)
-            }
-        }
+        // 【v1.8.0】移除此处的本地「下一集」监听：已改由 AudioPlayerManager 全局统一处理，
+        // 否则点一次「下一集」会同时触发本地与全局两处，导致跳过两集。
     }
 
     private func loadDetail() async {
@@ -258,6 +238,7 @@ struct EpisodeRow: View {
     let index: Int
     let sourceID: String
     let book: SstsBook
+    let allEpisodes: [SstsEpisode]   // 【v1.8.0】完整目录，用于播放即入库
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
@@ -305,9 +286,14 @@ struct EpisodeRow: View {
         if player.currentURL == episode.url && player.isPlaying { player.pause(); return }
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: episode.url) }.value
         let itemID = "\(sourceID)||\(book.bookUrl)"
+        // 【v1.8.0】播放即入库（带完整目录）：保证下一集/选集/续播有数据，即使未点「加入书架」
+        library.addOrUpdate(sourceID: sourceID, book: book, episodes: allEpisodes)
         let resume = library.progress(for: itemID, episodeURL: episode.url)
+        let pref = BookPrefsStore.shared.pref(for: itemID)
+        let cover = pref.coverOverride.isEmpty ? book.coverUrl : pref.coverOverride
         player.play(url: info.url, title: episode.title, headers: info.headers,
                     itemID: itemID, episodeURL: episode.url, resumeAt: resume,
-                    coverURL: book.coverUrl)
+                    coverURL: cover)
+        if pref.speed > 0 { player.setRate(pref.speed) }
     }
 }

@@ -3,9 +3,40 @@ import AVFoundation
 import Combine
 import SwiftUI
 
+/// 【v1.8.0】自动下一集描述：由模块注入的 provider 解析后交给播放器播放。
+/// 之所以用闭包而非播放器直接依赖 SourceRegistry，是为了保持播放器与书源层的解耦，
+/// 同时让「下一集」在书架、发现、搜索、选集等任意入口都能统一工作。
+public struct AutoNextEpisode {
+    public let url: String
+    public let title: String
+    public let headers: [String: String]?
+    public let itemID: String
+    public let episodeURL: String
+    public let coverURL: String
+    public let resumeAt: TimeInterval
+    public let speed: Float
+    public let sourceID: String
+
+    public init(url: String, title: String, headers: [String: String]?,
+                itemID: String, episodeURL: String, coverURL: String,
+                resumeAt: TimeInterval, speed: Float, sourceID: String) {
+        self.url = url
+        self.title = title
+        self.headers = headers
+        self.itemID = itemID
+        self.episodeURL = episodeURL
+        self.coverURL = coverURL
+        self.resumeAt = resumeAt
+        self.speed = speed
+        self.sourceID = sourceID
+    }
+}
+
 /// 音频播放器：对齐 ssts 的后台播放、断点续播、倍速、定时关闭、跳过静音。
 /// 【v1.3.0】播放层重写：音频先用 AudioFileCache 下载到本地文件，再用 AVPlayer 播 file:// 地址。
 /// 彻底摆脱 AVPlayer 无法公开传 header / 本地代理不支持 Range 的两难（对齐官方 5.8.1 RangelessLoader）。
+/// 【v1.8.0】补齐官方播放控制：自动播放下一集 / 手动下一集 / 片头片尾跳过 / 续播回退 /
+///           默认定时 / 跳过静音，全部与设置、单书设置真实联动。
 @MainActor
 public final class AudioPlayerManager: NSObject, ObservableObject {
 
@@ -27,6 +58,17 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     /// 当前正在播放的分集页 URL（供 UI 判断"正在播放"）
     @Published public private(set) var currentEpisodeURL: String?
 
+    /// 【v1.8.0】下一集是否可用（供 UI 显示「下一集」按钮状态）
+    @Published public private(set) var hasNextEpisode = false
+    /// 【v1.8.0】当前集数位置（第 N / 共 M 集），供播放页显示
+    @Published public private(set) var episodeIndex: Int = 0
+    @Published public private(set) var episodeCount: Int = 0
+
+    /// 【v1.8.0】自动/手动切换分集解析钩子（delta=+1 下一集，-1 上一集），由 AudioBookModule 注入。
+    public var adjacentProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?, _ delta: Int) async -> AutoNextEpisode?)?
+    /// 【v1.8.0】当前集播放上下文（第几集/共几集），由 provider 播放下一集时回填，供 UI 显示
+    public var episodeContextProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?) -> (index: Int, count: Int, hasNext: Bool))?
+
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var sleepTimer: Timer?
@@ -43,11 +85,25 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var playGeneration = 0   // 防止快速切换剧集时的下载竞态
     private var lastObservedTime: TimeInterval = 0  // 收听统计增量基准
 
+    // 【v1.8.0】播放控制状态
+    private var endedTriggered = false          // 本集是否已触发"播完"（片尾跳过与通知去重）
+    private var pauseAtEnd = false              // 「本集播完暂停」定时器（minutes=0）
+    private var silenceRanges: [(TimeInterval, TimeInterval)] = []  // 静音区间（跳过静音）
+    private var silenceTask: Task<Void, Never>?
+    private var nextObserverAdded = false
+
     private var dataDirectory: URL?
 
     public func configure(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
         AudioFileCache.shared.configure(dataDirectory: dataDirectory)
+        if !nextObserverAdded {
+            nextObserverAdded = true
+            // 【v1.8.0】迷你播放器「下一集」按钮：全局统一处理（不再依赖某个详情页监听）
+            NotificationCenter.default.addObserver(forName: .audiobookNextEpisode, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.playNextManually() }
+            }
+        }
     }
 
     // MARK: - 播放控制
@@ -72,6 +128,24 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         self.currentEpisodeURL = episodeURL ?? url
         self.lastObservedTime = 0
         self.isBuffering = true
+        self.endedTriggered = false
+
+        // 【v1.8.0】续播往回退：在设置中配置的秒数，让断点前几秒重新听
+        let rewind = Double(max(0, AppSettingsStore.shared.resumeRewind))
+        let effectiveResume = max(0, resumeAt - rewind)
+
+        // 【v1.8.0】默认定时：设置里配置了「默认定时」则开播即计时
+        if AppSettingsStore.shared.sleepMinutes > 0, sleepTimerRemaining == nil {
+            setSleepTimer(minutes: AppSettingsStore.shared.sleepMinutes,
+                          resume: AppSettingsStore.shared.sleepResume)
+        }
+
+        // 【v1.8.0】回填第几集/下一集状态
+        if let ctx = episodeContextProvider?(itemID, self.currentEpisodeURL) {
+            self.episodeIndex = ctx.index
+            self.episodeCount = ctx.count
+            self.hasNextEpisode = ctx.hasNext
+        }
 
         let ext = (url as NSString).pathExtension.lowercased()
         Task { [weak self] in
@@ -86,7 +160,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                     AudioFileCache.onLog?("[播放] 音频下载失败 \(title)")
                     return
                 }
-                self.startLocalPlayback(localURL: local, title: title, resumeAt: resumeAt)
+                self.startLocalPlayback(localURL: local, title: title, resumeAt: effectiveResume)
             }
         }
     }
@@ -100,6 +174,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         currentItemID = nil
         currentEpisodeURL = fileURL.path
         isBuffering = false
+        endedTriggered = false
         startLocalPlayback(localURL: fileURL, title: title, resumeAt: 0)
         _ = gen
     }
@@ -115,12 +190,19 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
 
+        // 【v1.8.0】计算生效的片头/片尾跳过（单书设置优先，否则跟随全局）
+        let intro = effectiveSkipSeconds(kind: "intro")
+        let outro = effectiveSkipSeconds(kind: "outro")
+
         statusObserver = item.observe(\.status) { [weak self] item, _ in
             guard let self else { return }
             if item.status == .readyToPlay {
                 Task { @MainActor in
                     self.duration = item.duration.seconds.isFinite ? item.duration.seconds : 0
-                    if resumeAt > 0 { await self.seek(to: resumeAt) }
+                    // 片头跳过：只在开头生效；续播位置已越过片头则不再跳
+                    var target = resumeAt
+                    if target < intro { target = intro }
+                    if target > 0 { await self.seek(to: target) }
                     newPlayer.play()
                     self.isPlaying = true
                 }
@@ -136,7 +218,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             guard let self else { return }
             let t = time.seconds
-            // 【v1.5.0】收听统计：只统计正向播放的增量（快进/拖动不计入）
+            // 【v1.8.0】收听统计：只统计正向播放的增量（快进/拖动不计入）
             if t > self.lastObservedTime, t - self.lastObservedTime < 2 {
                 ListenStatsStore.shared.add(seconds: t - self.lastObservedTime)
             }
@@ -144,6 +226,18 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             self.currentTime = t
             if let itemID = self.currentItemID, let ep = self.currentEpisodeURL {
                 LibraryStore.shared.setProgress(itemID: itemID, episodeURL: ep, seconds: t)
+            }
+            // 【v1.8.0】片尾跳过：到达 duration - outro 时提前结束本集
+            if outro > 0, self.duration > outro + 1, t >= self.duration - outro {
+                Task { @MainActor in self.handleEnded() }
+                return
+            }
+            // 【v1.8.0】跳过静音：当前时间落在静音区间则跳到区间末尾
+            if AppSettingsStore.shared.skipSilence, !self.silenceRanges.isEmpty {
+                for (s, e) in self.silenceRanges where t >= s && t < e {
+                    Task { @MainActor in await self.seek(to: e + 0.05) }
+                    break
+                }
             }
         }
 
@@ -154,6 +248,73 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         self.player = newPlayer
         self.currentTitle = title
         self.isPlaying = true
+
+        // 【v1.8.0】跳过静音：异步分析本地文件静音段（失败不影响播放）
+        if AppSettingsStore.shared.skipSilence {
+            analyzeSilence(url: localURL)
+        }
+    }
+
+    /// 【v1.8.0】片头/片尾秒数：单书设置（>=0）优先，否则跟随全局
+    private func effectiveSkipSeconds(kind: String) -> TimeInterval {
+        let global = kind == "intro" ? AppSettingsStore.shared.skipIntro : AppSettingsStore.shared.skipOutro
+        var single = -1
+        if let itemID = currentItemID {
+            let pref = BookPrefsStore.shared.pref(for: itemID)
+            single = kind == "intro" ? pref.skipIntro : pref.skipOutro
+        }
+        let seconds = single >= 0 ? single : global
+        return TimeInterval(max(0, seconds))
+    }
+
+    /// 【v1.8.0】跳跃静音：分块读取本地 PCM，找出连续低能量区间。
+    private func analyzeSilence(url: URL) {
+        silenceTask?.cancel()
+        silenceRanges = []
+        silenceTask = Task.detached(priority: .utility) { [weak self] in
+            var found: [(TimeInterval, TimeInterval)] = []
+            guard let file = try? AVAudioFile(forReading: url) else { return }
+            let src = file.processingFormat
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                             sampleRate: src.sampleRate,
+                                             channels: src.channelCount,
+                                             interleaved: false),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Int(src.sampleRate))) else { return }
+            var pos: AVAudioFramePosition = 0
+            var silenceStart: TimeInterval? = nil
+            // 最多分析 2 小时，避免超长音频占用过多 CPU
+            let maxFrames = min(file.length, AVAudioFramePosition(Int(src.sampleRate) * 7200))
+            while pos < maxFrames {
+                if Task.isCancelled { return }
+                buffer.frameLength = 0
+                guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0 else { break }
+                let frames = Int(buffer.frameLength)
+                var sum: Float = 0
+                // floatChannelData 是「指针的可选」，[0] 又是一层可选，需两层解包
+                if let channels = buffer.floatChannelData, let ch = channels[0] {
+                    for i in 0..<frames { let x = ch[i]; sum += x * x }
+                }
+                let rms = sqrt(sum / Float(max(frames, 1)))
+                let t = Double(pos) / format.sampleRate
+                if rms < 0.01 {  // 约 -40dB 视作静音
+                    if silenceStart == nil { silenceStart = t }
+                } else if let s = silenceStart {
+                    if t - s >= 1.5 { found.append((s, t)) }  // 连续静音 ≥1.5 秒才跳
+                    silenceStart = nil
+                }
+                pos += AVAudioFramePosition(frames)
+            }
+            if let s = silenceStart {
+                let total = Double(min(file.length, maxFrames)) / format.sampleRate
+                if total - s >= 1.5 { found.append((s, total)) }
+            }
+            await MainActor.run {
+                self?.silenceRanges = found
+                if !found.isEmpty {
+                    AudioFileCache.onLog?("[跳过静音] 检测到 \(found.count) 段静音")
+                }
+            }
+        }
     }
 
     public func toggle() {
@@ -170,6 +331,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         self.timeObserver = nil
         statusObserver?.invalidate()
         statusObserver = nil
+        silenceTask?.cancel()
+        silenceTask = nil
+        silenceRanges = []
         player?.pause()
         player = nil
         isPlaying = false
@@ -198,6 +362,35 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         player?.volume = volume
     }
 
+    // MARK: - 【v1.8.0】下一集
+
+    /// 手动点「下一集」：与自动续播共用同一解析链路
+    public func playNextManually() {
+        Task { @MainActor in await self.advance(delta: 1, auto: false) }
+    }
+
+    /// 【v1.8.0】播放相邻分集（delta=+1 下一集，-1 上一集）
+    public func playAdjacent(delta: Int) async {
+        await advance(delta: delta, auto: false)
+    }
+
+    private func advance(delta: Int, auto: Bool) async {
+        guard let provider = adjacentProvider else {
+            if auto { AudioFileCache.onLog?("[自动续播] 未配置分集解析器") }
+            return
+        }
+        guard let next = await provider(currentItemID, currentEpisodeURL, delta) else {
+            if auto { AudioFileCache.onLog?("[自动续播] 已是最后一集或没有下一集") }
+            if delta > 0 { hasNextEpisode = false }
+            return
+        }
+        play(url: next.url, title: next.title, headers: next.headers,
+             itemID: next.itemID, episodeURL: next.episodeURL,
+             resumeAt: next.resumeAt, coverURL: next.coverURL)
+        if next.speed > 0 { setRate(next.speed) }
+        AudioFileCache.onLog?("[自动续播] \(auto ? "自动" : "手动") \(delta > 0 ? "下一集" : "上一集") → \(next.title)")
+    }
+
     // MARK: - 定时关闭
 
     /// 【v1.7.0】定时关闭；minutes=0 表示"本集播完暂停"；resume=开启定时结束后接着播
@@ -205,6 +398,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         sleepTimer?.invalidate()
         sleepResumeEnabled = resume
         sleepResumeMinutes = minutes
+        pauseAtEnd = (minutes == 0)
         if minutes <= 0 {
             // 本集播完暂停：不启用倒计时，交由 handleEnded 处理
             sleepTimerRemaining = nil
@@ -245,17 +439,31 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     public func cancelSleepTimer() {
         sleepTimer?.invalidate(); sleepTimer = nil; sleepTimerRemaining = nil
         sleepResumeEnabled = false
+        pauseAtEnd = false
     }
 
     private func handleEnded() {
-        // 自动续播下一集由调用方（PlayerView）监听 currentURL 变化处理
+        guard !endedTriggered else { return }
+        endedTriggered = true
         isPlaying = false
+        // 「本集播完暂停」：不自动下一集
+        if pauseAtEnd {
+            pauseAtEnd = false
+            return
+        }
+        // 【v1.8.0】自动播放下一集：真正接线（此前只有开关、无实现）
+        guard AppSettingsStore.shared.autoPlayNext else {
+            AudioFileCache.onLog?("[自动续播] 设置中已关闭，停在本集")
+            return
+        }
+        Task { @MainActor in await self.advance(delta: 1, auto: true) }
     }
 
     // MARK: - 进度保存
 
     public func saveProgress() {
         // LibraryStore 在播放时已逐帧保存，这里保留钩子供退出时 flush
+        ListenStatsStore.shared.flush()
     }
 
     deinit {
