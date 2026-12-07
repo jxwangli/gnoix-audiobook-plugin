@@ -43,12 +43,20 @@ struct DiscoverView: View {
 
     private func performSearch() {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let kw = query
         searching = true
         searchPerformed = true
-        Task {
-            let results = await registry.aggregateSearch(keywords: query)
-            searchResults = results
-            searching = false
+        searchResults = []
+        Task { @MainActor in
+            // 增量回调：每个源一出结果就立刻显示，不再等全部 40 个源（有的会卡 25 秒）。
+            // 首个结果到达即把 searching 置 false，用户马上能看到数据；后台继续补充其它源。
+            await registry.aggregateSearch(keywords: kw) { source, result in
+                if !self.searchResults.contains(where: { $0.source.id == source.id }) {
+                    self.searchResults.append((source, result))
+                }
+                self.searching = false
+            }
+            self.searching = false
         }
     }
 }

@@ -165,9 +165,11 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         guard load(url, desktop: desktop, timeout: timeout) else { return "" }
         let script = scriptJS ?? "document.documentElement.outerHTML"
         let deadline = Date().addingTimeInterval(timeout)
+        var lastHTML = ""
         while Date() < deadline {
             if let value = evaluate(script, timeout: min(3, timeout)) {
                 let text = (value as? String) ?? ""
+                lastHTML = text
                 if let parse, !parse.isUndefined && !parse.isNull {
                     if let out = parse.call(withArguments: [text]), !out.isUndefined && !out.isNull {
                         if let s = out.toString(), !s.isEmpty && s != "undefined" && s != "null" { return s }
@@ -176,15 +178,39 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
                     return text
                 }
             }
-            // 兜底：parse 还没拿到（如站点改版后 #jp_audio_0 不再存在），
-            // 从 WebView 捕获的网络请求里找音频地址（hook 已记录所有 XHR/fetch/媒体 src）。
+            // 兜底1：parse 回调失效（JSContext 状态异常等）时，直接从 HTML 里提取音频地址。
+            // guoguo 系列站渲染后是 <audio id="jp_audio_0" src="...m4a">，正则稳定命中。
+            if let audio = Self.extractAudioSrc(lastHTML), !audio.isEmpty { return audio }
+            // 兜底2：从 WebView 捕获的网络请求里找音频地址（hook 记录所有 XHR/fetch/媒体 src）。
             candidatesLock.lock(); let snapshot = candidates; candidatesLock.unlock()
             if let media = snapshot.first(where: { Self.looksLikeMedia($0) }) { return media }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        // 超时后最后再试一次候选
+        // 超时后最后再试一次
+        if let audio = Self.extractAudioSrc(lastHTML), !audio.isEmpty { return audio }
         candidatesLock.lock(); let final = candidates; candidatesLock.unlock()
         return final.first(where: { Self.looksLikeMedia($0) }) ?? ""
+    }
+
+    /// 从 HTML 里提取 audio/video/source 的 src，或 jPlayer 的 mp3/m4a 地址。
+    /// 用 NSRegularExpression 避免引入额外依赖；优先 #jp_audio_0。
+    private static func extractAudioSrc(_ html: String) -> String? {
+        guard !html.isEmpty else { return nil }
+        let patterns = [
+            "<audio[^>]*id=[\"']jp_audio_0[\"'][^>]*src=[\"']([^\"']+)[\"']",
+            "<audio[^>]*src=[\"']([^\"']+)[\"'][^>]*id=[\"']jp_audio_0[\"']",
+            "<(?:audio|source)[^>]*src=[\"']([^\"']+\\.(?:m4a|mp3|aac|wav|flac|m3u8)[^\"']*)[\"']"
+        ]
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) else { continue }
+            let range = NSRange(html.startIndex..., in: html)
+            if let m = re.firstMatch(in: html, options: [], range: range), m.numberOfRanges > 1,
+               let r = Range(m.range(at: 1), in: html) {
+                let src = String(html[r])
+                if src.hasPrefix("http") { return src }
+            }
+        }
+        return nil
     }
 
     // MARK: - sniff：捕获页面网络请求，validate 判定哪个是音频

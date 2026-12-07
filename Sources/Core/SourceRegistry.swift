@@ -178,21 +178,25 @@ public final class SourceRegistry: ObservableObject {
 
     // MARK: - 聚合搜索
 
-    /// 多源并发搜索（各源在各自 jsQueue 上同步执行，这里用 GCD 并发调度）
+    /// 多源并发搜索（各源在各自 jsQueue 上同步执行）。
+    /// 关键：不能等所有源都跑完才返回——部分源会卡在 WebView/网络（最长 25 秒），
+    /// 40 个源串行共用一个 JSContext，全部跑完可能要几分钟，界面一直"正在搜索…"。
+    /// 改为 for-await 逐个交付：每完成一个源就立即回调 onResult，UI 首个结果即可显示。
     public func aggregateSearch(keywords: String, page: Int = 1,
-                                progress: ((String) -> Void)? = nil) async -> [(source: SstsSource, result: SstsSearchResult)] {
+                                onResult: (@MainActor (SstsSource, SstsSearchResult) -> Void)? = nil) async {
         let sources = searchableSources
-        guard !sources.isEmpty else { return [] }
-        return await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
+        guard !sources.isEmpty else { return }
+        await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
             for source in sources {
                 group.addTask {
                     let result = source.engine.search(source, keywords: keywords, page: page)
                     return result.books.isEmpty ? nil : (source, result)
                 }
             }
-            var out: [(SstsSource, SstsSearchResult)] = []
-            for await item in group { if let item { out.append(item) } }
-            return out
+            for await item in group {
+                guard let item else { continue }
+                onResult?(item.0, item.1)
+            }
         }
     }
 }
