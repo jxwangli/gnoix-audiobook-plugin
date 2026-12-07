@@ -123,6 +123,20 @@ public final class ListenStatsStore: ObservableObject {
 
     public var totalSeconds: Double { daily.reduce(0) { $0 + $1.seconds } }
 
+    /// 【v1.3.0】最近 7 天（含今天）的每日时长，缺失日期补 0，供柱状图使用。
+    public var last7Days: [DailyListen] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        var result: [DailyListen] = []
+        for offset in stride(from: -6, through: 0, by: 1) {
+            let date = cal.date(byAdding: .day, value: offset, to: today) ?? today
+            let key = Self.dayFormatter.string(from: date)
+            let secs = daily.first { $0.day == key }?.seconds ?? 0
+            result.append(DailyListen(day: key, seconds: secs))
+        }
+        return result
+    }
+
     public var weekSeconds: Double {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())

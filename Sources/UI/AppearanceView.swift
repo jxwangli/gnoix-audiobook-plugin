@@ -62,13 +62,13 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.2.0").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.3.0").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("本次更新") {
-                Text("• 书架页完整对齐官方：顶部二级 tab（书架/最近播放/书签/已下载）\n• 分类管理：新建 / 重命名 / 删除 / 移动到分类\n• 官方书籍行：播者·来源 + 橙红集数进度 + 右侧播放按钮\n• 发现页：作者·播者 + 状态（全集完结/更新至N集）、实心分类胶囊\n• 真实封面（按源脚本 Referer 抓取，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记\n• 主 Tab：书架/发现/搜索/插件/设置\n• 下载/本地/统计/电台/单书设置/选集/主题/账号")
+                Text("• v1.3.0：收听统计新增近 7 天柱状图\n• v1.3.0：播放页封面取色环境光晕 + 点击封面放大\n• 自动播放下一集 / 上一集下一集 / 片头片尾 / 续播回退 / 跳过静音\n• 书架二级 tab（书架/最近播放/书签/已下载）+ 分类管理\n• 详情页对齐官方：开始播放 / 作者演播状态 / 来源胶囊 / 分段标签 / 每集下载\n• 发现页：作者·播者 + 状态、实心分类胶囊\n• 真实封面（多 Referer 重试 + 搜索兜底，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记 / 搜索历史\n• 迷你播放条悬浮避让底部页签\n• 下载/本地文件/电台/账号/外观/单书设置/选集")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("功能说明") {

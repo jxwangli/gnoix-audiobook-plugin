@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.2.0"
+            version: "1.3.0"
         )
     }
 

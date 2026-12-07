@@ -30,6 +30,30 @@ struct StatsView: View {
                     .background(Color(.secondarySystemBackground))
                     .cornerRadius(14)
 
+                    // 【v1.3.0】近 7 天柱状图（对齐官方 ListenStatsCard）
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("近 7 天").font(.headline)
+                        HStack(alignment: .bottom, spacing: 6) {
+                            ForEach(Array(stats.last7Days.enumerated()), id: \.element.day) { _, d in
+                                VStack(spacing: 4) {
+                                    if d.seconds > 0 {
+                                        Text(fmtShort(d.seconds)).font(.caption2).foregroundColor(.secondary)
+                                    }
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(Color.orange.opacity(d.seconds > 0 ? 0.9 : 0.25))
+                                        .frame(width: 28, height: barHeight(d.seconds))
+                                    Text(weekdayLabel(d.day)).font(.caption2).foregroundColor(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(height: 130)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .background(Color(.secondarySystemBackground))
+                    .cornerRadius(14)
+
                     // 收听概览
                     VStack(alignment: .leading, spacing: 12) {
                         Text("收听概览").font(.headline)
@@ -57,6 +81,29 @@ struct StatsView: View {
         let m = (total % 3600) / 60
         if h > 0 { return "\(h)小时\(m)分" }
         return "\(m)分钟"
+    }
+
+    /// 【v1.3.0】柱状图高度：以 7 天最大值为基准，最小 6pt。
+    private func barHeight(_ seconds: Double) -> CGFloat {
+        let maxS = stats.last7Days.map { $0.seconds }.max() ?? 0
+        guard maxS > 0 else { return 6 }
+        return CGFloat(max(6, 90 * seconds / maxS))
+    }
+
+    private func fmtShort(_ t: TimeInterval) -> String {
+        let m = Int(t) / 60
+        return m > 0 ? "\(m)m" : "\(Int(t))s"
+    }
+
+    private func weekdayLabel(_ day: String) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: day) else { return "" }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        if d == today { return "今天" }
+        let w = Calendar.current.component(.weekday, from: d)
+        return ["日", "一", "二", "三", "四", "五", "六"][max(0, min(6, w - 1))]
     }
 }
 

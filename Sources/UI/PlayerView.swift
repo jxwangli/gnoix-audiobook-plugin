@@ -1,4 +1,57 @@
 import SwiftUI
+import UIKit
+
+/// 【v1.3.0】PlayerAmbientGlow：从封面取主色生成全屏环境光晕（对齐官方 5.8.1）。
+/// 封面通过 CoverLoader 落到本地后，缩小取样计算平均色，避免全图解码开销。
+private struct AmbientGlow: View {
+    let coverURL: String
+    let sourceID: String
+    @EnvironmentObject private var registry: SourceRegistry
+    @State private var glow: Color = .orange.opacity(0.18)
+
+    var body: some View {
+        ZStack {
+            RadialGradient(gradient: Gradient(colors: [glow.opacity(0.55), Color.clear]),
+                           center: .top, startRadius: 40, endRadius: 420)
+            LinearGradient(gradient: Gradient(colors: [Color.clear, glow.opacity(0.25)]),
+                           startPoint: .center, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.6), value: glow)
+        .task(id: coverURL) {
+            guard !coverURL.isEmpty else { return }
+            let headers = registry.coverHeaders(sourceID: sourceID, coverURL: coverURL)
+            guard let local = await CoverLoader.shared.ensureLocal(url: coverURL, headers: headers),
+                  let ui = UIImage(contentsOfFile: local.path) else { return }
+            let c = ui.averageColor()
+            await MainActor.run { glow = Color(c).opacity(0.32) }
+        }
+    }
+}
+
+private extension UIImage {
+    /// 缩放至 24x24 取平均色，跳过透明像素。
+    func averageColor() -> UIColor {
+        let size = CGSize(width: 24, height: 24)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let img = renderer.image { _ in self.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let cg = img.cgImage, let data = cg.dataProvider?.data,
+              let ptr = CFDataGetBytePtr(data) else { return .orange }
+        var r = 0, g = 0, b = 0, n = 0
+        let w = cg.width, h = cg.height
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let a = ptr[i + 3]
+                if a < 32 { continue }
+                r += Int(ptr[i]); g += Int(ptr[i + 1]); b += Int(ptr[i + 2]); n += 1
+            }
+        }
+        guard n > 0 else { return .orange }
+        return UIColor(red: CGFloat(r / n) / 255, green: CGFloat(g / n) / 255,
+                       blue: CGFloat(b / n) / 255, alpha: 1)
+    }
+}
 
 /// 【v1.4.0】全屏播放页：对齐 5.8.1 PlayerScreen + SpeedSheet/VolumeSheet/SleepSheet/BookmarkSheet。
 struct PlayerView: View {
@@ -16,14 +69,23 @@ struct PlayerView: View {
     @State private var showEpisodes = false
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
+    @State private var coverExpanded = false   // 【v1.3.0】GestureCover：点击封面放大
 
     var body: some View {
         NavigationStack {
+            ZStack {
+                // 【v1.3.0】PlayerAmbientGlow：封面取色生成环境光晕（对齐官方 5.8.1）
+                AmbientGlow(coverURL: player.currentCoverURL, sourceID: player.currentSourceID)
+
             VStack(spacing: 20) {
-                // 封面
+                // 封面（点击放大/还原，对齐官方 GestureCover）
                 CoverImage(url: player.currentCoverURL, sourceID: player.currentSourceID, fallbackTitle: player.currentTitle)
-                    .frame(width: 200, height: 200).clipped().cornerRadius(16)
-                .shadow(radius: 8).padding(.top, 10)
+                    .frame(width: coverExpanded ? 260 : 200, height: coverExpanded ? 260 : 200)
+                    .clipped().cornerRadius(16)
+                    .shadow(radius: 8).padding(.top, 10)
+                    .animation(.spring(response: 0.35), value: coverExpanded)
+                    .contentShape(Rectangle())
+                    .onTapGesture { coverExpanded.toggle() }
 
                 Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
                     .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2)
@@ -120,6 +182,7 @@ struct PlayerView: View {
                 // 应用默认倍速（仅首次打开本集时）
                 if player.rate == 1.0 && settings.defaultSpeed != 1.0 { player.setRate(settings.defaultSpeed) }
             }
+            } // ZStack
         }
     }
 
