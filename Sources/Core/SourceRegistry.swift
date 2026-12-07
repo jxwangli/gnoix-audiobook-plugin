@@ -31,6 +31,16 @@ public final class SourceRegistry: ObservableObject {
     @Published public private(set) var installed: [InstalledPlugin] = []
     @Published public private(set) var engines: [SstsJSEngine] = []
     @Published public var disabledSourceIDs: Set<String> = []
+    /// 全局调试日志：引擎创建时就绑定，任何页面产生日志都会收集到这里（插件页可查看）。
+    /// 之前日志只挂在插件页 onAppear 才装的本地 hook 上，发现页点源时的日志全部丢失。
+    @Published public private(set) var logs: [String] = []
+
+    public func appendLog(_ line: String) {
+        logs.append(line)
+        if logs.count > 300 { logs.removeFirst() }
+    }
+
+    public func clearLogs() { logs.removeAll() }
 
     /// 全部可用源（跨引擎）
     public var allSources: [SstsSource] { engines.flatMap { $0.sources } }
@@ -94,6 +104,10 @@ public final class SourceRegistry: ObservableObject {
             let engine = SstsJSEngine(moduleID: "audiobook", dataDirectory: dataDirectory,
                                       cacheDirectory: cacheDirectory,
                                       preferences: preferences, logger: logger)
+            // 关键：在引擎创建时立即绑定日志，保证发现页/搜索页产生的日志也能被收集。
+            engine.onLog = { [weak self] line in
+                Task { @MainActor in self?.appendLog(line) }
+            }
             engine.loadScripts(pkg.scripts)
             newEngines.append(engine)
         }

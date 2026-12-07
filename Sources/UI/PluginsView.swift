@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 插件页：导入/删除/启用 ssts ZIP 源插件，查看日志（对齐 ssts 的插件页）
@@ -7,7 +8,6 @@ struct PluginsView: View {
     @State private var showFileImporter = false
     @State private var showURLImport = false
     @State private var urlString = ""
-    @State private var logMessages: [String] = []
     @State private var message = ""
 
     var body: some View {
@@ -46,11 +46,15 @@ struct PluginsView: View {
                     if registry.allSources.isEmpty { Text("导入插件后这里会显示源").foregroundColor(.secondary) }
                 }
 
-                if !logMessages.isEmpty {
-                    Section("调试日志") {
-                        ForEach(logMessages, id: \.self) { line in
-                            Text(line).font(.caption2).monospaced()
+                Section("调试日志（\(registry.logs.count)）") {
+                    if registry.logs.isEmpty {
+                        Text("暂无日志。到发现页点开任意书源后，日志会显示在这里。").font(.caption2).foregroundColor(.secondary)
+                    } else {
+                        ForEach(registry.logs, id: \.self) { line in
+                            Text(line).font(.caption2).monospaced().textSelection(.enabled)
                         }
+                        Button("清空日志") { registry.clearLogs() }
+                        Button("复制全部日志") { UIPasteboard.general.string = registry.logs.joined(separator: "\n") }
                     }
                 }
             }
@@ -63,8 +67,8 @@ struct PluginsView: View {
                     do {
                         let pkg = try registry.install(zipURL: url)
                         message = "已导入 \(pkg.name) v\(pkg.version)，\(pkg.scripts.count) 个脚本"
-                        appendLog("✅ \(message)")
-                    } catch { message = "导入失败：\(error.localizedDescription)"; appendLog("❌ \(message)") }
+                        registry.appendLog("✅ \(message)")
+                    } catch { message = "导入失败：\(error.localizedDescription)"; registry.appendLog("❌ \(message)") }
                 case .failure(let err): message = "选择失败：\(err.localizedDescription)"
                 }
             }
@@ -72,7 +76,6 @@ struct PluginsView: View {
                 Button("好") { message = "" }
             } message: { Text(message) }
             .sheet(isPresented: $showURLImport) { URLImportSheet(urlString: $urlString) { importRemote() } }
-            .onAppear { installLogHook() }
         }
     }
 
@@ -81,21 +84,9 @@ struct PluginsView: View {
         Task {
             do {
                 let pkg = try await registry.install(remoteURL: url)
-                await MainActor.run { message = "已导入 \(pkg.name) v\(pkg.version)"; appendLog("✅ \(message)") }
+                await MainActor.run { message = "已导入 \(pkg.name) v\(pkg.version)"; registry.appendLog("✅ \(message)") }
             } catch { await MainActor.run { message = "导入失败：\(error.localizedDescription)" } }
         }
-    }
-
-    private func installLogHook() {
-        // 把引擎日志收集到页面（引擎 log/toast 回调）
-        for engine in registry.engines {
-            engine.onLog = { line in appendLog(line) }
-        }
-    }
-
-    private func appendLog(_ line: String) {
-        logMessages.append(line)
-        if logMessages.count > 200 { logMessages.removeFirst() }
     }
 }
 

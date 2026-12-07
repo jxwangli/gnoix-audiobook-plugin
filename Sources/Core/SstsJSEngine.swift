@@ -51,17 +51,24 @@ public final class SstsJSEngine: @unchecked Sendable {
         // registerSource：捕获脚本注册的源对象
         let register: @convention(block) (JSValue) -> Void = { [weak self] obj in
             guard let self else { return }
-            let id = obj.objectForKeyedSubscript("id")?.toString() ?? ""
+            // 注意：JSValue.toString() 对 undefined/null 会返回字符串 "undefined"/"null"，
+            // 导致 `?? 默认值` 兜底失效（界面上显示 undefined）。必须显式判断。
+            func safeStr(_ key: String, _ fallback: String = "") -> String {
+                guard let v = obj.objectForKeyedSubscript(key), !v.isUndefined, !v.isNull else { return fallback }
+                let s = v.toString() ?? fallback
+                return (s.isEmpty || s == "undefined" || s == "null") ? fallback : s
+            }
+            let id = safeStr("id")
             guard !id.isEmpty else {
                 self.bridge.onLog?("registerSource 缺少 id，已忽略")
                 return
             }
             let source = SstsSource(
                 id: id,
-                name: obj.objectForKeyedSubscript("name")?.toString() ?? id,
-                url: obj.objectForKeyedSubscript("url")?.toString() ?? "",
-                description: obj.objectForKeyedSubscript("description")?.toString() ?? "",
-                group: obj.objectForKeyedSubscript("group")?.toString() ?? "听书",
+                name: safeStr("name", id),
+                url: safeStr("url"),
+                description: safeStr("description"),
+                group: safeStr("group", safeStr("site", "听书")),
                 multipleEpisodePages: obj.objectForKeyedSubscript("multipleEpisodePages")?.toBool() ?? false,
                 enabledByDefault: obj.objectForKeyedSubscript("enabledByDefault")?.toBool() ?? true,
                 scriptObject: obj,
