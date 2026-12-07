@@ -105,7 +105,10 @@ public final class SstsJSEngine: @unchecked Sendable {
         ctx.setObject(regexIntFn, forKeyedSubscript: "regexInt" as NSString)
 
         let parseJsonFn: @convention(block) (String) -> JSValue = { text in
-            ctx.evaluateScript("JSON.parse(\(SstsJSEngine.jsStringLiteral(text)))") ?? JSValue(nullIn: ctx)
+            // 用参数传递代替字符串拼接，避免特殊字符/超长文本导致解析失败
+            guard let parseFn = ctx.evaluateScript("JSON.parse"),
+                  let jsText = JSValue(object: text, in: ctx) else { return JSValue(nullIn: ctx) }
+            return parseFn.call(withArguments: [jsText]) ?? JSValue(nullIn: ctx)
         }
         ctx.setObject(parseJsonFn, forKeyedSubscript: "parseJson" as NSString)
 

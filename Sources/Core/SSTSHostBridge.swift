@@ -220,7 +220,18 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
                     text = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
                 }
             }
-            return ctx.evaluateScript("(\(text))") ?? JSValue(newObjectIn: ctx)!
+            // 关键修复：绝不把网络文本直接拼进 evaluateScript。
+            // 之前用 evaluateScript("(\(text))")，遇到换行、未转义引号、JSONP 残留、
+            // 或超大响应体时会解析失败，导致依赖 getJson 的源（喜马拉雅/喜马拉雅/云听等）
+            // 全部拿不到数据。改成把文本作为 JSValue 参数传给 JSON.parse，安全且可靠。
+            guard let parseFn = ctx.evaluateScript("JSON.parse"),
+                  let jsText = JSValue(object: text, in: ctx) else { return JSValue(newObjectIn: ctx)! }
+            let parsed = parseFn.call(withArguments: [jsText])
+            if parsed == nil || parsed!.isUndefined || parsed!.isNull {
+                self.onLog?("[getJson] 解析失败 HTTP\(r.status) \(url) : \(String(text.prefix(120)))")
+                return JSValue(newObjectIn: ctx)!
+            }
+            return parsed!
         }
     }
 
@@ -487,6 +498,9 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
         let err = JSValue(newObjectIn: ctx)!
         err.setObject(message, forKeyedSubscript: "message" as NSString)
         err.setObject(status, forKeyedSubscript: "status" as NSString)
-        ctx.setObject(err, forKeyedSubscript: "__lastError" as NSString)
+        // 关键修复：必须真正抛出 JS 异常，书源里的 try/catch 才能捕获并做容错
+        // （如 Cloudflare 403 → WebView 过验证）。之前只写 __lastError 全局变量，
+        // 书源的 catch 永远触发不了，整个 categoryMenus/search 直接失败返回空。
+        ctx.exception = err
     }
 }
