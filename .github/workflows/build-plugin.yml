@@ -12,6 +12,10 @@ on:
   schedule:
     - cron: '0 * * * *'
 
+# dist 同步步骤需要写仓库内容
+permissions:
+  contents: write
+
 jobs:
   # 快速探针：秒级验证 macOS runner 是否可分配（不跑编译，仅判断调度是否恢复）
   runner-probe:
@@ -133,3 +137,46 @@ jobs:
           name: AudioBookPlugin.gnoixplugin
           path: AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin
           if-no-files-found: error
+
+      # 把产物同步到 dist 分支：
+      # 某些网络环境无法访问 artifact 下载跳转的对象存储域名（objects.githubusercontent.com），
+      # 但 api.github.com 可达。dist 分支的文件可通过 contents API 以 base64 稳定取回。
+      - name: 同步插件包到 dist 分支
+        env:
+          GH_TOKEN_FOR_DIST: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          PKG=AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin
+          VER=$(python3 -c "import json;print(json.load(open('AudioBookPlugin/manifest.json'))['version'])")
+          echo "同步 v$VER 到 dist 分支"
+          B64=$(base64 -i "$PKG" | tr -d '\n')
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          AUTH="Authorization: token $GH_TOKEN_FOR_DIST"
+          ACC="Accept: application/vnd.github+json"
+          # 确保 dist 分支存在（基于当前 ref 建一个孤立提交）
+          if ! curl -s -H "$AUTH" -H "$ACC" "$API/git/ref/heads/dist" | grep -q '"ref"'; then
+            BASE_SHA=$(git rev-parse HEAD)
+            BASE_TREE=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/commits/$BASE_SHA" | python3 -c "import sys,json;print(json.load(sys.stdin)['tree']['sha'])")
+            EMPTY_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+              -d "{\"message\":\"init dist branch\",\"tree\":\"$BASE_TREE\",\"parents\":[\"$BASE_SHA\"]}" \
+              "$API/git/commits" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+            curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+              -d "{\"ref\":\"refs/heads/dist\",\"sha\":\"$EMPTY_COMMIT\"}" "$API/git/refs" >/dev/null
+            echo "已创建 dist 分支"
+          fi
+          # 上传 blob（base64）
+          BLOB_SHA=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+            -d "{\"content\":\"$B64\",\"encoding\":\"base64\"}" "$API/git/blobs" \
+            | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          # 取 dist 当前 commit/tree
+          DIST_SHA=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/ref/heads/dist" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+          DIST_TREE=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/commits/$DIST_SHA" | python3 -c "import sys,json;print(json.load(sys.stdin)['tree']['sha'])")
+          NEW_TREE=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+            -d "{\"base_tree\":\"$DIST_TREE\",\"tree\":[{\"path\":\"AudioBookPlugin_v$VER.gnoixplugin\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$BLOB_SHA\"}]}" \
+            "$API/git/trees" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          NEW_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+            -d "{\"message\":\"dist: v$VER\",\"tree\":\"$NEW_TREE\",\"parents\":[\"$DIST_SHA\"]}" \
+            "$API/git/commits" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          curl -s -X PATCH -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+            -d "{\"sha\":\"$NEW_COMMIT\"}" "$API/git/ref/heads/dist" >/dev/null
+          echo "✅ 已同步到 dist 分支：AudioBookPlugin_v$VER.gnoixplugin"
