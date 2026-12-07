@@ -308,43 +308,69 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         return nil
     }
 
-    // 【v1.2.0】同集去重 + 短时缓存：日志显示同一集 audioInfo 被并发调用 20+ 次，
-    // 大量请求因并发打爆连接返回 HTTP 0。这里缓存成功结果（5 分钟）并对并发去重。
-    private static let audioCacheLock = NSLock()
+    // 【v1.2.1 决定性修复】single-flight：同一集并发调用必须「等待并共享结果」，绝不能返回 nil。
+    // v1.2.0 的回归：撞上并发的调用拿到 nil → audioInfo 回退 render → [渲染] 空 →
+    // 把章节 HTML 页当音频交给播放器 → 播放页没反应。成功那次只是后台预取，没触发播放。
+    // 这里用 NSCondition 实现：首个请求执行，其余并发请求阻塞等待，唤醒后读取同一份缓存结果。
+    private static let audioCond = NSCondition()
     private static var audioCache: [String: (url: String, time: Date)] = [:]
-    private static var audioInFlight: [String: Bool] = [:]
+    private static var audioFailed: [String: Date] = [:]   // 失败也短暂缓存，防惊群重试
     private static let cacheTTL: TimeInterval = 300
+    private static let failTTL: TimeInterval = 15
+    private static let waitTimeout: TimeInterval = 20
 
     public static func httpAudioFast(url: String, log: ((String) -> Void)? = nil) -> String? {
-        // 1. 命中缓存直接返回
-        audioCacheLock.lock()
-        if let hit = audioCache[url], Date().timeIntervalSince(hit.time) < cacheTTL {
-            audioCacheLock.unlock()
-            log?("[直取] 命中缓存 \(String(hit.url.prefix(80)))")
-            return hit.url
+        let deadline = Date().addingTimeInterval(waitTimeout)
+        audioCond.lock()
+        while true {
+            // 1. 命中成功缓存 → 共享结果
+            if let hit = audioCache[url], Date().timeIntervalSince(hit.time) < cacheTTL {
+                audioCond.unlock()
+                log?("[直取] 命中缓存 \(String(hit.url.prefix(80)))")
+                return hit.url
+            }
+            // 2. 同一 URL 正在请求中 → 阻塞等待，唤醒后回到循环顶部重新取缓存
+            if inflight.contains(url) {
+                let remain = deadline.timeIntervalSinceNow
+                if remain <= 0 {
+                    audioCond.unlock()
+                    log?("[直取] 等待超时")
+                    return nil
+                }
+                log?("[直取] 同集请求进行中，等待结果")
+                audioCond.wait(until: deadline)
+                continue
+            }
+            // 3. 最近失败过 → 短时不再重试，避免并发惊群
+            if let failAt = audioFailed[url], Date().timeIntervalSince(failAt) < failTTL {
+                audioCond.unlock()
+                return nil
+            }
+            // 4. 由本次调用发起请求
+            inflight.insert(url)
+            audioCond.unlock()
+            break
         }
-        // 2. 同一 URL 正在请求中：不再重复发起，返回 nil 让调用方等待/走缓存
-        if audioInFlight[url] == true {
-            audioCacheLock.unlock()
-            log?("[直取] 同集请求进行中，跳过重复")
-            return nil
-        }
-        audioInFlight[url] = true
-        audioCacheLock.unlock()
 
         let result = httpAudioFastUncached(url: url, log: log)
 
-        audioCacheLock.lock()
-        audioInFlight[url] = nil
-        if let result { audioCache[url] = (result, Date()) }
-        // 缓存体量控制
+        audioCond.lock()
+        inflight.remove(url)
+        if let result {
+            audioCache[url] = (result, Date())
+            audioFailed[url] = nil
+        } else {
+            audioFailed[url] = Date()
+        }
         if audioCache.count > 40 {
             let sorted = audioCache.sorted { $0.value.time < $1.value.time }
             for item in sorted.prefix(sorted.count - 40) { audioCache.removeValue(forKey: item.key) }
         }
-        audioCacheLock.unlock()
+        audioCond.broadcast()   // 唤醒所有等待者重新取缓存
+        audioCond.unlock()
         return result
     }
+    private static var inflight: Set<String> = []
 
     private static func httpAudioFastUncached(url: String, log: ((String) -> Void)? = nil) -> String? {
         func L(_ s: String) { log?("[直取] \(s)") }

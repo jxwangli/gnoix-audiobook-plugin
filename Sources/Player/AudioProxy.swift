@@ -14,6 +14,9 @@ final class AudioProxy {
 
     static let shared = AudioProxy()
 
+    /// 日志回调（由宿主注入，便于真机日志面板验证代理状态）
+    static var onLog: ((String) -> Void)?
+
     private var listener: NWListener?
     private var port: UInt16 = 0
     private let readySemaphore = DispatchSemaphore(value: 0)
@@ -40,7 +43,9 @@ final class AudioProxy {
             if case .ready = state, let p = l.port {
                 self?.lock.lock(); self?.port = p.rawValue; self?.lock.unlock()
                 self?.readySemaphore.signal()
-                NSLog("[音频代理] 已启动 127.0.0.1:\(p.rawValue)")
+                let line = "[音频代理] 已启动 127.0.0.1:\(p.rawValue)"
+                NSLog(line)
+                AudioProxy.onLog?(line)
             }
         }
         l.start(queue: queue)
@@ -131,8 +136,20 @@ final class AudioProxy {
 
     // MARK: - 转发到真实音频地址
 
+    /// 只编码非 ASCII（中文）与空格等非法字符，保留 : / ? & = % 等 URL 结构字符。
+    /// 念音网音频地址含中文（…/15-无敌剑域-有声的紫襟/0001.m4a），
+    /// 裸中文交给 URLSession 可能请求失败，必须显式 percent 编码。
+    private static func percentEncode(_ raw: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert("/")   // 路径分隔符
+        allowed.remove("+")   // '+' 在 URL 中有歧义，编码掉更安全
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+    }
+
     private func forward(_ conn: NWConnection, route: (url: String, headers: [String: String]), range: String?) {
-        guard let url = URL(string: route.url) else {
+        let encoded = Self.percentEncode(route.url)
+        guard let url = URL(string: encoded) else {
+            AudioProxy.onLog?("[音频代理] URL编码失败 \(String(route.url.prefix(80)))")
             send(conn, status: "502 Bad Gateway", headers: ["Content-Type": "text/plain"], body: Data("bad url".utf8))
             return
         }
@@ -155,6 +172,7 @@ final class AudioProxy {
                 self.send(conn, status: "502 Bad Gateway", headers: ["Content-Type": "text/plain"], body: Data("forward error".utf8))
                 return
             }
+            AudioProxy.onLog?("[音频代理] 转发 HTTP\(status) \(data?.count ?? 0)B referer=\(route.headers["Referer"] ?? "无")")
             var respHeaders: [String: String] = [:]
             respHeaders["Content-Type"] = http?.allHeaderFields["Content-Type"] as? String ?? "audio/mpeg"
             if let cr = http?.allHeaderFields["Content-Range"] as? String { respHeaders["Content-Range"] = cr }

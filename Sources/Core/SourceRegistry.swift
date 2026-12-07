@@ -120,7 +120,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.2.0 · 本地代理转发Referer+直取去重缓存")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.2.1 · 修复并发去重回退+中文URL编码+代理日志")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
