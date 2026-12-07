@@ -220,11 +220,10 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
                     text = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
                 }
             }
-            // 关键修复：绝不把网络文本直接拼进 evaluateScript。
-            // 之前用 evaluateScript("(\(text))")，遇到换行、未转义引号、JSONP 残留、
-            // 或超大响应体时会解析失败，导致依赖 getJson 的源（喜马拉雅/喜马拉雅/云听等）
-            // 全部拿不到数据。改成把文本作为 JSValue 参数传给 JSON.parse，安全且可靠。
-            guard let parseFn = ctx.evaluateScript("JSON.parse"),
+            // 绝不把网络文本拼进 evaluateScript（大 JSON/特殊字符会失败）。
+            // 也从 JS 全局对象直接取 JSON.parse（属性访问），不在 JS 执行栈中重入 evaluateScript。
+            guard let jsonObj = ctx.objectForKeyedSubscript("JSON"),
+                  let parseFn = jsonObj.objectForKeyedSubscript("parse"),
                   let jsText = JSValue(object: text, in: ctx) else { return JSValue(newObjectIn: ctx)! }
             let parsed = parseFn.call(withArguments: [jsText])
             if parsed == nil || parsed!.isUndefined || parsed!.isNull {
@@ -494,13 +493,8 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
     }
 
     private func raiseJS(_ message: String, status: Int) {
-        guard let ctx = context else { return }
-        let err = JSValue(newObjectIn: ctx)!
-        err.setObject(message, forKeyedSubscript: "message" as NSString)
-        err.setObject(status, forKeyedSubscript: "status" as NSString)
-        // 关键修复：必须真正抛出 JS 异常，书源里的 try/catch 才能捕获并做容错
-        // （如 Cloudflare 403 → WebView 过验证）。之前只写 __lastError 全局变量，
-        // 书源的 catch 永远触发不了，整个 categoryMenus/search 直接失败返回空。
-        ctx.exception = err
+        // 绝不设置 ctx.exception：40 个源共用一个 JSContext，一处异常残留会污染
+        // 后续所有源的调用，导致「前几个有数据、后面全空」。改为只记录诊断日志。
+        onLog?("[HTTP \(status)] \(message)")
     }
 }

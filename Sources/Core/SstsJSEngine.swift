@@ -34,8 +34,10 @@ public final class SstsJSEngine: @unchecked Sendable {
                                      cacheDirectory: cacheDirectory, preferences: preferences,
                                      logger: logger, context: ctx, jsQueue: jsQueue)
 
-        ctx.exceptionHandler = { _, error in
-            logger.log("JS 异常: \(error?.toString() ?? "未知")", level: .error, tag: "听书")
+        ctx.exceptionHandler = { [weak self] _, error in
+            let msg = "JS 异常: \(error?.toString() ?? "未知")"
+            logger.log(msg, level: .error, tag: "听书")
+            self?.bridge.onLog?(msg)   // 同步到插件页调试日志，便于真机诊断
         }
         installGlobals()
         bridge.install(into: ctx)
@@ -105,8 +107,9 @@ public final class SstsJSEngine: @unchecked Sendable {
         ctx.setObject(regexIntFn, forKeyedSubscript: "regexInt" as NSString)
 
         let parseJsonFn: @convention(block) (String) -> JSValue = { text in
-            // 用参数传递代替字符串拼接，避免特殊字符/超长文本导致解析失败
-            guard let parseFn = ctx.evaluateScript("JSON.parse"),
+            // 参数传递 + 属性访问，避免字符串拼接与 evaluateScript 重入
+            guard let jsonObj = ctx.objectForKeyedSubscript("JSON"),
+                  let parseFn = jsonObj.objectForKeyedSubscript("parse"),
                   let jsText = JSValue(object: text, in: ctx) else { return JSValue(nullIn: ctx) }
             return parseFn.call(withArguments: [jsText]) ?? JSValue(nullIn: ctx)
         }
@@ -189,15 +192,23 @@ public final class SstsJSEngine: @unchecked Sendable {
         jsQueue.sync {
             guard let fn = source.scriptObject.objectForKeyedSubscript(method), !fn.isUndefined else { return }
             let ctx = self.context
-            // 关键：必须用 Function.prototype.apply 把 this 绑定到源对象本身。
+            // 关键：40 个源共用一个 JSContext。调用前清空残留异常，避免上一位源的
+            // 异常污染本次调用（这是「前几个源有数据、后面全空」的根因之一）。
+            ctx.exception = nil
+            // 必须用 Function.prototype.apply 把 this 绑定到源对象本身。
             // 直接 fn.call(withArguments:) 时 this 是全局对象，书源里的
-            // this.url / this.fromLrts / this.host 等会失效，导致搜索/播放取不到数据。
+            // this.url / this.fromLrts / this.host 等会失效。
             let applyFn = ctx.evaluateScript("(function(f,s,a){return f.apply(s,a);})")
             let jsArgs = JSValue(newArrayIn: ctx)!
             for (i, arg) in args.enumerated() {
                 jsArgs.setObject(arg, atIndexedSubscript: i)
             }
             result = applyFn?.call(withArguments: [fn, source.scriptObject, jsArgs])
+            // 调用后如仍有异常，记录到调试日志并清空，防止污染下一个源。
+            if let ex = ctx.exception {
+                self.bridge.onLog?("[\(source.name).\(method)] \(ex.toString() ?? "异常")")
+                ctx.exception = nil
+            }
         }
         return result
     }
@@ -211,8 +222,14 @@ public final class SstsJSEngine: @unchecked Sendable {
     }
 
     func categoryMenus(_ source: SstsSource) -> [SstsCategoryMenu] {
-        guard let v = invoke(source, method: "categoryMenus", args: []) else { return [] }
-        guard v.isArray, let count = v.toArray()?.count else { return [] }
+        guard let v = invoke(source, method: "categoryMenus", args: []) else {
+            self.bridge.onLog?("[菜单] \(source.name): 无返回")
+            return []
+        }
+        guard v.isArray, let count = v.toArray()?.count else {
+            self.bridge.onLog?("[菜单] \(source.name): 返回值非数组")
+            return []
+        }
         var menus: [SstsCategoryMenu] = []
         for i in 0..<count {
             // 关键：toArray() 的元素仍是 JSValue，必须用 objectForKeyedSubscript 取字段。
@@ -232,9 +249,10 @@ public final class SstsJSEngine: @unchecked Sendable {
             }
             menus.append(SstsCategoryMenu(title: title, tabs: tabs))
         }
+        self.bridge.onLog?("[菜单] \(source.name): \(menus.count) 组")
         return menus
     }
-
+    
     func categoryPage(_ source: SstsSource, url: String) -> SstsCategoryResult {
         guard let v = invoke(source, method: "categoryPage", args: [url]) else { return SstsCategoryResult() }
         return SstsCategoryResult(
