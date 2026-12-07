@@ -348,7 +348,7 @@ public final class SstsJSEngine: @unchecked Sendable {
             guard !url.isEmpty else { continue }
             var startTime: Int64 = 0
             if let st = d.objectForKeyedSubscript("startTime"), !st.isUndefined, !st.isNull {
-                if st.isNumber { startTime = st.toInt64() }
+                if st.isNumber { startTime = Int64(st.toInt32()) }
                 else if let s = st.toString() { startTime = Int64(s) ?? 0 }
             }
             let isFreeVal = d.objectForKeyedSubscript("isFree")
