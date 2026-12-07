@@ -85,6 +85,8 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
         host.setObject(makeWebViewUA(), forKeyedSubscript: "webViewUA" as NSString)
         host.setObject(makeHtmlDecode(), forKeyedSubscript: "htmlDecode" as NSString)
         host.setObject(makeMD5(), forKeyedSubscript: "md5" as NSString)
+        host.setObject(makeBase64Decode(), forKeyedSubscript: "base64Decode" as NSString)
+        host.setObject(makeBase64Encode(), forKeyedSubscript: "base64Encode" as NSString)
         host.setObject(true, forKeyedSubscript: "playsAnyDownload" as NSString)
 
         context.setObject(host, forKeyedSubscript: "host" as NSString)
@@ -356,6 +358,19 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
             data.withUnsafeBytes { _ = CC_MD5($0.baseAddress, CC_LONG(data.count), &digest) }
             return digest.map { String(format: "%02x", $0) }.joined()
         }
+    }
+
+    /// ShunSources: host.base64Decode() —— sites.js 里解混淆播放地址用
+    private func makeBase64Decode() -> @convention(block) (String) -> String {
+        { text in
+            guard let data = Data(base64Encoded: text) else { return "" }
+            return String(data: data, encoding: .utf8)
+                ?? String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    private func makeBase64Encode() -> @convention(block) (String) -> String {
+        { Data($0.utf8).base64EncodedString() }
     }
 
     // MARK: - 补齐：并发请求 / WebView 嗅探 / AES 解密

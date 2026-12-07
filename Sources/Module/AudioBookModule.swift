@@ -24,6 +24,15 @@ public final class AudioBookModule: GnoixModule {
 
     public func makeRootView(context: GnoixModuleContext) -> AnyView {
         self.context = context
+        // 关键：在构建视图树时（而非 RootView.onAppear）就完成注册表配置。
+        // SwiftUI 中子视图的 onAppear 先于父视图触发——发现页的 CategoryBrowserView
+        // 会在 RootView.onAppear 之前读取 registry.allSources，若此时尚未配置，
+        // 就会拿到空数组并显示"该源没有分类"，且之后不再刷新，表现为"发现页没数据"。
+        SourceRegistry.shared.configureIfNeeded(dataDirectory: context.storage.dataDirectory,
+                                                cacheDirectory: context.storage.cacheDirectory,
+                                                preferences: context.preferences, logger: context.logger)
+        LibraryStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        AudioPlayerManager.shared.configure(dataDirectory: context.storage.dataDirectory)
         return AnyView(AudioBookRootView(context: context))
     }
 

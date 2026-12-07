@@ -77,18 +77,41 @@ struct CategoryBrowserView: View {
                 }
             }
         }
-        .onAppear {
-            if selectedSourceID == nil, let first = sources.first {
-                selectedSourceID = first.id
-                loadMenus(for: first)
-            }
+        .onAppear { ensureSourceSelected() }
+        // 兜底：源注册表可能在子视图 onAppear 之后才填充（如从网址异步导入）。
+        // 监听源数量变化，首次出现源时自动选中并加载，避免"发现页没数据"。
+        .onReceive(registry.objectWillChange) { _ in
+            ensureSourceSelected()
+        }
+    }
+
+    private func ensureSourceSelected() {
+        // 当前选中的源已失效（如插件被删除）或尚未选中时，重新挑选第一个可用源
+        if let current = selectedSourceID, sources.contains(where: { $0.id == current }) { return }
+        if let first = sources.first {
+            selectedSourceID = first.id
+            loadMenus(for: first)
+        } else {
+            // 源被清空则重置界面
+            selectedSourceID = nil
+            menus = []
+            books = []
         }
     }
 
     private func loadMenus(for source: SstsSource) {
+        menus = []
+        books = []
+        selectedTab = nil
+        nextURL = ""
+        let sourceID = source.id
         Task.detached {
             let menus = source.engine.categoryMenus(source)
-            await MainActor.run { self.menus = menus }
+            await MainActor.run {
+                // 防止竞态：仅当结果仍属于当前选中的源时才应用
+                guard self.selectedSourceID == sourceID else { return }
+                self.menus = menus
+            }
         }
     }
 

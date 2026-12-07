@@ -125,13 +125,19 @@ struct URLImportSheet: View {
 private struct PluginRow: View {
     @EnvironmentObject private var registry: SourceRegistry
     let plugin: InstalledPlugin
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(plugin.name).font(.headline)
                 Spacer()
-                Text("v\(plugin.version)").font(.caption).foregroundColor(.secondary)
+                // 显式删除按钮：避免用户只依赖隐藏的左滑手势而以为"不能删除"
+                Button(role: .destructive) { confirmDelete = true } label: {
+                    Image(systemName: "trash").imageScale(.medium)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("卸载 \(plugin.name)")
             }
             if !plugin.pluginDescription.isEmpty {
                 Text(plugin.pluginDescription)
@@ -148,6 +154,12 @@ private struct PluginRow: View {
             } label: {
                 Label("卸载", systemImage: "trash")
             }
+        }
+        .alert("确认卸载", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("卸载", role: .destructive) { registry.uninstall(plugin) }
+        } message: {
+            Text("卸载“\(plugin.name)”后，该插件提供的所有书源将从发现页移除。此操作不可撤销。")
         }
     }
 }

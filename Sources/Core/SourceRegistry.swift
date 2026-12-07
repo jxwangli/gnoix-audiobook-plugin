@@ -139,10 +139,20 @@ public final class SourceRegistry: ObservableObject {
     public func uninstall(_ plugin: InstalledPlugin) {
         guard let pluginsDirectory else { return }
         let url = pluginsDirectory.appendingPathComponent(plugin.fileName)
-        try? FileManager.default.removeItem(at: url)
+        // 即使文件删除失败（如 iOS 文件保护占用），也要移除元数据并重建引擎，
+        // 否则插件会一直"删不掉"。用 rename 到临时名再删，规避文件占用。
+        if FileManager.default.fileExists(atPath: url.path) {
+            if (try? FileManager.default.removeItem(at: url)) == nil {
+                let tmp = pluginsDirectory.appendingPathComponent(".\(UUID().uuidString).deleted")
+                try? FileManager.default.moveItem(at: url, to: tmp)
+                try? FileManager.default.removeItem(at: tmp)
+            }
+        }
         installed.removeAll { $0.fileName == plugin.fileName }
         saveMetadata()
         rebuildEngines()
+        // 源数量变化会经 objectWillChange 通知发现页刷新（CategoryBrowserView 已监听）
+        objectWillChange.send()
     }
 
     public func setSource(_ id: String, enabled: Bool) {
