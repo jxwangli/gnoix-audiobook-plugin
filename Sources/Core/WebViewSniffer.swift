@@ -184,7 +184,7 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         // WKWebView 在这种宿主环境里经常渲染不出（[渲染] 空），导致 0:00。
         // 实测：音频地址来自分集页静态 HTML 的 <meta> + POST /?s=api-getneoplay，
         // 纯 HTTP 即可复现，无需 WebView，也不阻塞主线程。成功即返回，失败再走原 WebView 流程。
-        if let fast = Self.httpAudioFast(url: url) {
+        if let fast = Self.httpAudioFast(url: url, log: { [weak self] line in self?.onLogFast?(line) }) {
             onLogFast?("[渲染HTTP] \(String(fast.prefix(100)))")
             return fast
         }
@@ -245,7 +245,7 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     /// POST /?s=api-getneoplay 返回 {url, ourl, status}。全程 HTTP，秒级返回。
     private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
-    private static func httpSync(_ req: URLRequest, timeout: TimeInterval = 10) -> (Int, Data) {
+    static func httpSync(_ req: URLRequest, timeout: TimeInterval = 10) -> (Int, Data) {
         let sema = DispatchSemaphore(value: 0)
         var status = 0
         var data = Data()
@@ -258,13 +258,13 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         return (status, data)
     }
 
-    private static func decodeText(_ data: Data) -> String {
+    static func decodeText(_ data: Data) -> String {
         if let s = String(data: data, encoding: .utf8) { return s }
         let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         return String(data: data, encoding: gbk) ?? String(decoding: data, as: UTF8.self)
     }
 
-    private static func metaValue(_ html: String, name: String) -> String? {
+    static func metaValue(_ html: String, name: String) -> String? {
         let pats = [
             "<meta[^>]*name=[\"']\(name)[\"'][^>]*content=[\"']([^\"']*)[\"']",
             "<meta[^>]*content=[\"']([^\"']*)[\"'][^>]*name=[\"']\(name)[\"']"
@@ -279,24 +279,33 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         return nil
     }
 
-    private static func httpAudioFast(url: String) -> String? {
+    public static func httpAudioFast(url: String, log: ((String) -> Void)? = nil) -> String? {
+        func L(_ s: String) { log?("[直取] \(s)") }
         guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme.hasPrefix("http"),
-              let host = u.host else { return nil }
+              let host = u.host else { L("URL解析失败 \(url)"); return nil }
+        L("GET分集页 \(host)\(u.path)")
         // 1. GET 分集页，取 meta
         var pageReq = URLRequest(url: u)
         pageReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
         pageReq.timeoutInterval = 10
         let (pageStatus, pageData) = httpSync(pageReq)
-        guard pageStatus >= 200 && pageStatus < 300 else { return nil }
+        guard pageStatus >= 200 && pageStatus < 300 else { L("分集页HTTP \(pageStatus)"); return nil }
         let html = decodeText(pageData)
+        L("分集页HTML \(html.count)字")
         guard let bookId = metaValue(html, name: "_b"),
-              let page = metaValue(html, name: "_cp") else { return nil }
+              let page = metaValue(html, name: "_cp") else {
+            L("无meta _b/_cp (前120字:\(String(html.prefix(120)).replacingOccurrences(of: "\n", with: " ")))")
+            return nil
+        }
         let isPay = metaValue(html, name: "_p") ?? "0"
+        L("meta bookId=\(bookId) page=\(page) isPay=\(isPay)")
         // 确认是 guoguo 系 CMS（有 _b/_cp 且页面提到 getneoplay 或 guoguo）
-        guard html.contains("getneoplay") || html.contains("guoguo") || html.contains("ting55") else { return nil }
+        guard html.contains("getneoplay") || html.contains("guoguo") || html.contains("ting55") else {
+            L("非guoguo系CMS，跳过"); return nil
+        }
 
         // 2. POST API
-        guard let apiURL = URL(string: "\(scheme)://\(host)/?s=api-getneoplay") else { return nil }
+        guard let apiURL = URL(string: "\(scheme)://\(host)/?s=api-getneoplay") else { L("API URL失败"); return nil }
         var apiReq = URLRequest(url: apiURL)
         apiReq.httpMethod = "POST"
         apiReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
@@ -306,8 +315,9 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         apiReq.httpBody = "bookId=\(bookId)&isPay=\(isPay)&page=\(page)".data(using: .utf8)
         apiReq.timeoutInterval = 10
         let (apiStatus, apiData) = httpSync(apiReq)
-        guard apiStatus >= 200 && apiStatus < 300 else { return nil }
+        guard apiStatus >= 200 && apiStatus < 300 else { L("API HTTP \(apiStatus)"); return nil }
         let jsonText = decodeText(apiData).trimmingCharacters(in: .whitespacesAndNewlines)
+        L("API返回 \(String(jsonText.prefix(120)))")
 
         // 3. 解析 JSON 的 url / ourl（ourl 优先，对齐 n2.js）
         func jsonString(_ key: String) -> String? {
@@ -318,7 +328,8 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
                     .replacingOccurrences(of: "\\u0026", with: "&")
         }
         let audio = jsonString("ourl") ?? jsonString("url") ?? ""
-        guard audio.hasPrefix("http") else { return nil }
+        guard audio.hasPrefix("http") else { L("JSON无音频地址"); return nil }
+        L("成功 \(String(audio.prefix(100)))")
         return audio
     }
 

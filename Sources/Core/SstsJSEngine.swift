@@ -41,6 +41,11 @@ public final class SstsJSEngine: @unchecked Sendable {
         }
         installGlobals()
         bridge.install(into: ctx)
+        // 版本标识：让真机调试日志能明确显示当前加载的插件版本，避免误判装了旧包。
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? (Bundle(for: SstsJSEngine.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            ?? "?"
+        logger.log("听书引擎就绪 bundle版本=\(ver)", level: .info, tag: "听书")
     }
 
     // MARK: - 全局辅助函数（对齐 ssts 指南第 7 节）
@@ -304,6 +309,19 @@ public final class SstsJSEngine: @unchecked Sendable {
     /// 调用源的 audio()：兼容「字符串地址」与「{url, headers} 对象」两种返回值。
     /// 这是 ShunSources 书源能否出声的关键——直接 toString() 对象会得到 "[object Object]"。
     func audioInfo(_ source: SstsSource, episodeUrl: String) -> SstsAudioInfo {
+        self.bridge.onLog?("[音频] \(source.name): 请求分集 \(String(episodeUrl.prefix(90)))")
+
+        // ===== 优先：纯 HTTP 直取 guoguo 系 CMS 音频地址 =====
+        // 这些站的 audio() 依赖 WebView 渲染拿 #jp_audio_0，而 WKWebView 在本环境常渲染失败（[渲染] 空）。
+        // 实测音频地址来自分集页 meta + POST /?s=api-getneoplay，纯 HTTP 可秒级拿到，
+        // 且完全绕开 JS/WebView 链路。仅当直取成功才返回，失败则继续走原 JS audio() 流程。
+        if let direct = WebViewSniffer.httpAudioFast(url: episodeUrl, log: { [weak self] line in
+            self?.bridge.onLog?(line)
+        }) {
+            self.bridge.onLog?("[音频] \(source.name): HTTP直取成功 \(String(direct.prefix(90)))")
+            return SstsAudioInfo(url: direct, headers: audioHeaders(source, audioUrl: direct))
+        }
+
         // 没写 audio() 表示章节地址本身就是音频
         guard let fn = source.scriptObject.objectForKeyedSubscript("audio"), !fn.isUndefined else {
             return SstsAudioInfo(url: episodeUrl, headers: audioHeaders(source, audioUrl: episodeUrl))
