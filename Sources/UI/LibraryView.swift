@@ -1,84 +1,310 @@
 import SwiftUI
 
-/// 书架：收藏的书 + 最近播放 + 进度（对齐 ssts）
+/// 【v1.7.0】书架页：完整对齐官方 5.8.1 LibraryScreen
+/// 顶部二级 tab：书架 / 最近播放 / 书签 / 已下载 + 刷新图标
+/// 书架 tab：分类筛选（全部 / 各分类 / 新建分类）+ 官方书籍行
+@MainActor
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var bookmarks: BookmarksStore
+
+    private enum ShelfTab: Int, CaseIterable {
+        case shelf = 0, recent, bookmarks, downloaded
+        var title: String {
+            switch self {
+            case .shelf: return "书架"
+            case .recent: return "最近播放"
+            case .bookmarks: return "书签"
+            case .downloaded: return "已下载"
+            }
+        }
+    }
+    @State private var tab: ShelfTab = .shelf
 
     var body: some View {
         NavigationStack {
-            Group {
-                if library.items.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "books.vertical").font(.system(size: 48)).foregroundColor(.secondary)
-                        Text("书架是空的").font(.headline)
-                        Text("去「发现」页搜索书籍并加入书架").font(.caption).foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List {
-                        // 【v1.6.0】最近播放（对齐 5.8.1）：有播放记录的书
-                        let recent = library.items.filter { !$0.lastPlayedEpisodeURL.isEmpty }
-                        if !recent.isEmpty {
-                            Section("最近播放") {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(recent.prefix(10)) { item in
-                                            NavigationLink(value: item) {
-                                                VStack(spacing: 5) {
-                                                    CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
-                                                        .frame(width: 70, height: 95).clipped().cornerRadius(5)
-                                                    Text(item.book.title).font(.caption2).lineLimit(1)
-                                                        .frame(width: 70)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+            VStack(spacing: 0) {
+                // 官方顶部：二级 tab（无大标题，直接横排）+ 刷新图标
+                HStack(spacing: 18) {
+                    ForEach(ShelfTab.allCases, id: \.rawValue) { t in
+                        Button { tab = t } label: {
+                            Text(t.title)
+                                .font(tab == t ? .title3.bold() : .title3)
+                                .foregroundColor(tab == t ? .primary : .secondary)
                         }
-                        Section("全部书籍（\(library.items.count)）") {
-                            ForEach(library.items) { item in
-                                NavigationLink(value: item) {
-                                    LibraryRow(item: item)
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) { library.remove(item) } label: {
-                                        Label("移除", systemImage: "trash")
-                                    }
-                                }
-                            }
-                        }
+                        .buttonStyle(.plain)
                     }
+                    Spacer()
+                    Button {
+                        refreshProgress()
+                    } label: {
+                        Image(systemName: "arrow.clockwise").foregroundColor(.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal).padding(.top, 6).padding(.bottom, 10)
+
+                switch tab {
+                case .shelf:
+                    ShelfTabView()
+                case .recent:
+                    RecentTabView()
+                case .bookmarks:
+                    BookmarksView()
+                case .downloaded:
+                    DownloadsView()
                 }
             }
-            .navigationTitle("书架")
+            .navigationBarHidden(true)
             .navigationDestination(for: LibraryItem.self) { item in
                 BookDetailView(item: item)
             }
         }
     }
+
+    private func refreshProgress() {
+        // 触发一次 UI 刷新（进度数据本身由播放器实时写入）
+        library.objectWillChange.send()
+    }
 }
 
+/// 书架 tab：分类筛选 + 书籍列表（对齐官方分类管理与书籍行）
+@MainActor
+private struct ShelfTabView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var registry: SourceRegistry
+    @State private var selectedCategory: String = ""   // ""=全部
+    @State private var showNewCategory = false
+    @State private var newCategoryName = ""
+    @State private var moveItem: LibraryItem?
+    @State private var renameCategory: String?
+
+    private var categories: [(name: String, count: Int)] {
+        [(name: "", count: library.items.count)] + library.categories.map { (name: $0, count: library.count(in: $0)) }
+    }
+    private var visibleItems: [LibraryItem] {
+        if selectedCategory.isEmpty { return library.items }
+        return library.items.filter { $0.category == selectedCategory }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 分类筛选胶囊行（全部 + 各分类 + 新建分类）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(categories, id: \.name) { cat in
+                        Button {
+                            selectedCategory = cat.name
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(cat.name.isEmpty ? "全部" : cat.name)
+                                Text("\(cat.count)").font(.caption2).opacity(0.8)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(selectedCategory == cat.name ? Color.orange : Color(.secondarySystemBackground))
+                            .foregroundColor(selectedCategory == cat.name ? .white : .primary)
+                            .cornerRadius(16)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if !cat.name.isEmpty {
+                                Button { renameCategory = cat.name } label: { Label("重命名分类", systemImage: "pencil") }
+                                Button(role: .destructive) { library.deleteCategory(cat.name) } label: { Label("删除分类", systemImage: "trash") }
+                            }
+                        }
+                    }
+                    Button { showNewCategory = true } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                            Text("新建分类")
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Color(.secondarySystemBackground))
+                        .foregroundColor(.primary)
+                        .cornerRadius(16)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal)
+            }
+            .padding(.bottom, 8)
+
+            if visibleItems.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "books.vertical").font(.system(size: 48)).foregroundColor(.secondary)
+                    Text(selectedCategory.isEmpty ? "书架是空的" : "这个分类里还没有书")
+                        .font(.headline)
+                    Text("去「发现」页搜索书籍并加入书架")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(visibleItems) { item in
+                        NavigationLink(value: item) {
+                            LibraryRow(item: item)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { library.remove(item) } label: {
+                                Label("移除", systemImage: "trash")
+                            }
+                            Button { moveItem = item } label: {
+                                Label("移动到分类", systemImage: "folder")
+                            }.tint(.orange)
+                        }
+                        .contextMenu {
+                            Button { moveItem = item } label: { Label("移动到分类", systemImage: "folder") }
+                            Button(role: .destructive) { library.remove(item) } label: { Label("从书架移除", systemImage: "trash") }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .alert("新建分类", isPresented: $showNewCategory) {
+            TextField("分类名", text: $newCategoryName)
+            Button("取消", role: .cancel) { newCategoryName = "" }
+            Button("确定") {
+                let n = newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !n.isEmpty {
+                    library.addCategory(n)
+                    selectedCategory = n
+                }
+                newCategoryName = ""
+            }
+        } message: {
+            Text("输入分类名称。新建后可在书籍上长按「移动到分类」把书放进来。")
+        }
+        .actionSheet(item: $moveItem) { item in
+            ActionSheet(title: Text("移动到分类"), buttons:
+                [.default(Text("未分类")) { library.move(item, to: "") }] +
+                library.categories.map { c in .default(Text(c)) { library.move(item, to: c) } } +
+                [.cancel(Text("取消"))])
+        }
+        .alert("重命名分类", isPresented: Binding(
+            get: { renameCategory != nil },
+            set: { if !$0 { renameCategory = nil } }
+        )) {
+            TextField("新分类名", text: $newCategoryName)
+            Button("取消", role: .cancel) { newCategoryName = ""; renameCategory = nil }
+            Button("确定") {
+                if let old = renameCategory { library.renameCategory(old, to: newCategoryName) }
+                if selectedCategory == renameCategory { selectedCategory = newCategoryName.trimmingCharacters(in: .whitespacesAndNewlines) }
+                newCategoryName = ""; renameCategory = nil
+            }
+        } message: {
+            Text("该分类下所有书籍会一起改名。")
+        }
+    }
+}
+
+/// 最近播放 tab（对齐官方"最近播放"二级 tab）
+@MainActor
+private struct RecentTabView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: AudioPlayerManager
+
+    var body: some View {
+        Group {
+            if library.recentlyPlayed.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 48)).foregroundColor(.secondary)
+                    Text("最近播放记录").font(.headline)
+                    Text("听过的书会按时间排在这里").font(.caption).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(library.recentlyPlayed) { item in
+                        NavigationLink(value: item) {
+                            LibraryRow(item: item)
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+}
+
+/// 官方书籍行：封面 + 标题 + 播者·源 + 橙红集数进度 + 右侧播放按钮
 struct LibraryRow: View {
     let item: LibraryItem
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var player: AudioPlayerManager
+
+    private var sourceName: String { registry.source(byID: item.sourceID)?.name ?? item.sourceID }
+
+    /// 官方进度文案：第70/709集 · 09:04
+    private var progressText: String {
+        let played = item.episodes.firstIndex { (item.episodeProgress[$0.url] ?? 0) > 0 }
+        let idx = (played ?? 0) + 1
+        let ep = item.episodes[safe: played ?? 0]
+        let url = ep?.url ?? item.lastPlayedEpisodeURL
+        let secs = item.episodeProgress[url] ?? 0
+        let m = Int(secs) / 60, s = Int(secs) % 60
+        let time = String(format: "%02d:%02d", m, s)
+        return "第\(idx)/\(item.episodes.count)集 · \(time)"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
-                .frame(width: 52, height: 70).clipped().cornerRadius(6)
+                .frame(width: 56, height: 76).clipped().cornerRadius(6)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.book.title).font(.headline).lineLimit(1)
-                Text(item.book.author.isEmpty ? item.sourceID : item.book.author)
-                    .font(.caption).foregroundColor(.secondary)
-                let played = item.episodes.filter { (item.episodeProgress[$0.url] ?? 0) > 0 }.count
-                Text("已听 \(played)/\(item.episodes.count) 集" + (item.isFinished ? " · 已完成" : ""))
-                    .font(.caption2).foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+
+                // 官方：作者/播者 · 来源
+                let presenter = item.book.artist.isEmpty ? item.book.author : item.book.artist
+                if !presenter.isEmpty || !sourceName.isEmpty {
+                    Text([presenter, sourceName].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                }
+
+                // 官方：橙红集数进度（仅播放过才显示）
+                if !item.episodes.isEmpty && (item.episodeProgress.values.contains { $0 > 0 }) {
+                    Text(progressText + (item.isFinished ? " · 已完成" : ""))
+                        .font(.caption.weight(.medium)).foregroundColor(.orange).lineLimit(1)
+                } else if !item.book.status.isEmpty {
+                    Text(item.book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            // 官方：右侧橙色播放按钮（断点续播）
+            if let ep = item.episodes.first(where: { (item.episodeProgress[$0.url] ?? 0) > 0 }) ?? item.episodes.first {
+                Button {
+                    Task { await play(ep, item: item) }
+                } label: {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 30)).foregroundColor(.orange)
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+    }
+
+    private func play(_ ep: SstsEpisode, item: LibraryItem) async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        let resume = library.progress(for: item.id, episodeURL: ep.url)
+        await MainActor.run {
+            player.play(url: info.url, title: ep.title, headers: info.headers,
+                        itemID: item.id, episodeURL: ep.url, resumeAt: resume,
+                        coverURL: item.book.coverUrl)
+        }
+    }
+}
+
+// 安全数组下标
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        get { indices.contains(index) ? self[index] : nil }
     }
 }

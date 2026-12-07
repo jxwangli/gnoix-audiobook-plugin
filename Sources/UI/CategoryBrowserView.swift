@@ -68,11 +68,14 @@ struct CategoryBrowserView: View {
                                 books = []
                                 nextURL = tab.url
                                 loadPage(url: tab.url)
-                            } label: {
+                            }                             label: {
                                 Text(tab.title)
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(selectedTab?.id == tab.id ? Color.orange.opacity(0.18) : Color.clear)
-                                    .cornerRadius(12)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    // 【v1.7.0】官方：选中项为实心橙色胶囊
+                                    .background(selectedTab?.id == tab.id ? Color.orange : Color(.secondarySystemBackground))
+                                    .foregroundColor(selectedTab?.id == tab.id ? .white : .primary)
+                                    .cornerRadius(16)
                             }
                         }
                     }

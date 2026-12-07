@@ -11,10 +11,13 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
     public var lastPlayedEpisodeURL: String
     public var addedAt: Date
     public var isFinished: Bool
+    public var category: String = ""        // 【v1.7.0】书架分类（对齐 5.8.1 BookRecord.category），""=未分类
+    public var lastPlayedAt: Date?          // 【v1.7.0】最近播放排序（对齐 5.8.1 BookRecord.lastPlayed）
 
     public init(sourceID: String, book: SstsBook, episodes: [SstsEpisode] = [],
                 episodeProgress: [String: TimeInterval] = [:], lastPlayedEpisodeURL: String = "",
-                addedAt: Date = Date(), isFinished: Bool = false) {
+                addedAt: Date = Date(), isFinished: Bool = false,
+                category: String = "", lastPlayedAt: Date? = nil) {
         self.sourceID = sourceID
         self.book = book
         self.episodes = episodes
@@ -22,6 +25,25 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
         self.lastPlayedEpisodeURL = lastPlayedEpisodeURL
         self.addedAt = addedAt
         self.isFinished = isFinished
+        self.category = category
+        self.lastPlayedAt = lastPlayedAt
+    }
+
+    // 【v1.7.0】自定义解码：旧 library.json 缺 category/lastPlayedAt 时容错，避免整个书架丢失
+    private enum CodingKeys: String, CodingKey {
+        case sourceID, book, episodes, episodeProgress, lastPlayedEpisodeURL, addedAt, isFinished, category, lastPlayedAt
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sourceID = try c.decode(String.self, forKey: .sourceID)
+        book = try c.decode(SstsBook.self, forKey: .book)
+        episodes = try c.decodeIfPresent([SstsEpisode].self, forKey: .episodes) ?? []
+        episodeProgress = try c.decodeIfPresent([String: TimeInterval].self, forKey: .episodeProgress) ?? [:]
+        lastPlayedEpisodeURL = try c.decodeIfPresent(String.self, forKey: .lastPlayedEpisodeURL) ?? ""
+        addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
+        isFinished = try c.decodeIfPresent(Bool.self, forKey: .isFinished) ?? false
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        lastPlayedAt = try c.decodeIfPresent(Date.self, forKey: .lastPlayedAt)
     }
 }
 
@@ -30,11 +52,15 @@ public final class LibraryStore: ObservableObject {
     public static let shared = LibraryStore()
 
     @Published public private(set) var items: [LibraryItem] = []
+    @Published public private(set) var categoryList: [String] = []   // 【v1.7.0】独立持久化的分类名（支持空分类）
     private var fileURL: URL?
+    private var categoryFileURL: URL?
 
     public func configure(dataDirectory: URL) {
         self.fileURL = dataDirectory.appendingPathComponent("library.json")
+        self.categoryFileURL = dataDirectory.appendingPathComponent("library_categories.json")
         load()
+        loadCategories()
     }
 
     private func load() {
@@ -46,6 +72,16 @@ public final class LibraryStore: ObservableObject {
     private func save() {
         guard let fileURL, let data = try? JSONEncoder().encode(items) else { return }
         try? data.write(to: fileURL, options: .atomic)
+    }
+
+    private func loadCategories() {
+        guard let categoryFileURL, let data = try? Data(contentsOf: categoryFileURL),
+              let list = try? JSONDecoder().decode([String].self, from: data) else { return }
+        self.categoryList = list
+    }
+    private func saveCategories() {
+        guard let categoryFileURL, let data = try? JSONEncoder().encode(categoryList) else { return }
+        try? data.write(to: categoryFileURL, options: .atomic)
     }
 
     public func addOrUpdate(sourceID: String, book: SstsBook, episodes: [SstsEpisode]) {
@@ -78,6 +114,7 @@ public final class LibraryStore: ObservableObject {
         guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[idx].episodeProgress[episodeURL] = seconds
         items[idx].lastPlayedEpisodeURL = episodeURL
+        items[idx].lastPlayedAt = Date()   // 【v1.7.0】最近播放排序
         save()
     }
 
@@ -85,5 +122,58 @@ public final class LibraryStore: ObservableObject {
         guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[idx].isFinished = true
         save()
+    }
+
+    // MARK: - 【v1.7.0】分类管理（对齐 5.8.1 GroupNameSheet / 移动到分类）
+
+    /// 所有分类名（独立列表 + 书籍中出现的分类，去重、保持顺序）
+    public var categories: [String] {
+        var seen: [String] = []
+        for c in categoryList where !c.isEmpty && !seen.contains(c) { seen.append(c) }
+        for it in items where !it.category.isEmpty && !seen.contains(it.category) { seen.append(it.category) }
+        return seen
+    }
+
+    /// 新建分类（支持空分类）
+    public func addCategory(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, !categories.contains(n) else { return }
+        categoryList.append(n)
+        saveCategories()
+    }
+
+    /// 某分类下的书籍数量
+    public func count(in category: String) -> Int {
+        if category.isEmpty { return items.filter { $0.category.isEmpty }.count }
+        return items.filter { $0.category == category }.count
+    }
+
+    /// 移动单本书到分类（""=未分类）
+    public func move(_ item: LibraryItem, to category: String) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].category = category
+        save()
+    }
+
+    /// 移动整个分类（用于改分类名）
+    public func renameCategory(_ old: String, to new: String) {
+        let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        for i in items.indices where items[i].category == old { items[i].category = trimmed }
+        for i in categoryList.indices where categoryList[i] == old { categoryList[i] = trimmed }
+        save(); saveCategories()
+    }
+
+    /// 删除分类（该分类下的书移回未分类，书本身不删）
+    public func deleteCategory(_ category: String) {
+        for i in items.indices where items[i].category == category { items[i].category = "" }
+        categoryList.removeAll { $0 == category }
+        save(); saveCategories()
+    }
+
+    /// 最近播放（按 lastPlayedAt 倒序，有无播放记录均可）
+    public var recentlyPlayed: [LibraryItem] {
+        items.filter { !$0.lastPlayedEpisodeURL.isEmpty }
+            .sorted { ($0.lastPlayedAt ?? $0.addedAt) > ($1.lastPlayedAt ?? $1.addedAt) }
     }
 }

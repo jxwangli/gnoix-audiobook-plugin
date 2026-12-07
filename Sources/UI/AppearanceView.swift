@@ -62,13 +62,13 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.6.0").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.7.0").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("本次更新") {
-                Text("• 真实封面（按源脚本 Referer 抓取，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记\n• 发现页：源下拉 / 网格切换 / 刷新\n• 书架：最近播放\n• 主 Tab 改回官方：书架/发现/搜索/插件/设置\n• 书签/统计/下载/本地/电台/单书设置/选集/主题/账号")
+                Text("• 书架页完整对齐官方：顶部二级 tab（书架/最近播放/书签/已下载）\n• 分类管理：新建 / 重命名 / 删除 / 移动到分类\n• 官方书籍行：播者·来源 + 橙红集数进度 + 右侧播放按钮\n• 发现页：作者·播者 + 状态（全集完结/更新至N集）、实心分类胶囊\n• 真实封面（按源脚本 Referer 抓取，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记\n• 主 Tab：书架/发现/搜索/插件/设置\n• 下载/本地/统计/电台/单书设置/选集/主题/账号")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("功能说明") {

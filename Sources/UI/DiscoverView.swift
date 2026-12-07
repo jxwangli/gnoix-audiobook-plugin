@@ -26,8 +26,14 @@ struct BookRow: View {
                 .frame(width: 44, height: 60).clipped().cornerRadius(4)
             VStack(alignment: .leading, spacing: 3) {
                 Text(book.title).font(.subheadline).lineLimit(1)
-                Text(book.author.isEmpty ? sourceName : book.author).font(.caption).foregroundColor(.secondary)
-                if !book.intro.isEmpty { Text(book.intro).font(.caption2).foregroundColor(.secondary).lineLimit(1) }
+                // 【v1.7.0】官方：作者·播者（图4"青鸾峰上·有声的紫襟"）
+                let presenter = [book.author, book.artist].filter { !$0.isEmpty }.joined(separator: "·")
+                Text(presenter.isEmpty ? sourceName : presenter)
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                // 【v1.7.0】官方状态：全集完结 / 更新至250集
+                if !book.status.isEmpty {
+                    Text(book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                }
             }
         }
     }
