@@ -25,14 +25,23 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     private var evalResult: Any?
     private let handlerName = "sstsSniffer"
 
+    /// 纯 HTTP 快速通道的日志回调（由 HostBridge 绑定）
+    public var onLogFast: ((String) -> Void)?
+
     private override init() { super.init() }
 
     // MARK: - WebView 生命周期（必须在主线程创建）
 
     private func ensureWebView() -> WKWebView {
         if Thread.isMainThread { return createIfNeeded() }
+        // 用 main.async + semaphore 等待，避免 main.sync 在「主线程持有 jsQueue.sync」时死锁。
         var result: WKWebView!
-        DispatchQueue.main.sync { result = self.createIfNeeded() }
+        let sema = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            result = self.createIfNeeded()
+            sema.signal()
+        }
+        _ = sema.wait(timeout: .now() + 5)
         return result
     }
 
@@ -90,24 +99,13 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         cc.addUserScript(WKUserScript(source: autoplay, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
 
         config.userContentController = cc
-        // 关键修复：iOS 上 frame=.zero 且完全离屏的 WKWebView 会被系统节流——
-        // JS 定时器/异步 XHR（站点用 n2.js 异步请求音频地址）被暂停，导致 render 永远拿不到
-        // <audio id="jp_audio_0" src>，audio() 回退章节页 → 0:00。
-        // 给一个真实尺寸、alpha 极低(仍渲染)、挂到 keyWindow 底层的 web，确保 JS 正常执行，
-        // 同时用户看不到（alpha 0.01 + 置于最底 + 禁止交互）。
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), configuration: config)
+        // 离屏 WebView：仅作为少数仍需 JS 渲染的源的兜底。
+        // guoguo 系（念音网等）已由 httpAudioFast 纯 HTTP 通道处理，不再依赖 WebView。
+        // 注意：不挂到 window、不用 main.sync 之外的方式——ensureWebView 统一在 main 线程创建，
+        // 避免与「主线程持有 jsQueue.sync」时产生死锁。
+        let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
-        web.alpha = 0.01
-        web.isUserInteractionEnabled = false
-        if let window = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .flatMap({ $0.windows })
-            .first(where: { $0.isKeyWindow }) {
-            web.frame = CGRect(x: 0, y: 0, width: 1, height: 1) // 挂窗后缩到极小，减少视觉影响
-            window.insertSubview(web, at: 0)
-        } else {
-            web.isHidden = true // 兜底：拿不到 window 时隐藏
-        }
+        web.isHidden = true
         webView = web
         return web
     }
@@ -181,6 +179,15 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     ///   - scriptJS: 每次执行的 JS（默认返回整页 HTML）
     ///   - parseJS: 处理 script 结果的 JS 函数（JSValue），返回 null 表示继续等待
     public func render(url: String, desktop: Bool, scriptJS: String?, parse: JSValue?, timeout: TimeInterval) -> String {
+        // ===== 纯 HTTP 快速通道（针对 guoguo 系 CMS：念音网/有听网/乐听吧/米听书/囧贼…）=====
+        // 这些站的 audio() 用 host.render + parse 找 #jp_audio_0，但站点靠 JS 异步请求拿音频地址，
+        // WKWebView 在这种宿主环境里经常渲染不出（[渲染] 空），导致 0:00。
+        // 实测：音频地址来自分集页静态 HTML 的 <meta> + POST /?s=api-getneoplay，
+        // 纯 HTTP 即可复现，无需 WebView，也不阻塞主线程。成功即返回，失败再走原 WebView 流程。
+        if let fast = Self.httpAudioFast(url: url) {
+            onLogFast?("[渲染HTTP] \(String(fast.prefix(100)))")
+            return fast
+        }
         guard load(url, desktop: desktop, timeout: timeout) else { return "" }
         let script = scriptJS ?? "document.documentElement.outerHTML"
         let deadline = Date().addingTimeInterval(timeout)
@@ -230,6 +237,89 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
             }
         }
         return nil
+    }
+
+    // MARK: - 纯 HTTP 音频快速通道（不依赖 WebView）
+
+    /// guoguo 系 CMS 分集页：静态 HTML 里有 <meta name="_b"/"_cp"/"_p"/>，
+    /// POST /?s=api-getneoplay 返回 {url, ourl, status}。全程 HTTP，秒级返回。
+    private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    private static func httpSync(_ req: URLRequest, timeout: TimeInterval = 10) -> (Int, Data) {
+        let sema = DispatchSemaphore(value: 0)
+        var status = 0
+        var data = Data()
+        URLSession.shared.dataTask(with: req) { d, resp, _ in
+            if let h = resp as? HTTPURLResponse { status = h.statusCode }
+            if let d { data = d }
+            sema.signal()
+        }.resume()
+        _ = sema.wait(timeout: .now() + timeout + 3)
+        return (status, data)
+    }
+
+    private static func decodeText(_ data: Data) -> String {
+        if let s = String(data: data, encoding: .utf8) { return s }
+        let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gbk) ?? String(decoding: data, as: UTF8.self)
+    }
+
+    private static func metaValue(_ html: String, name: String) -> String? {
+        let pats = [
+            "<meta[^>]*name=[\"']\(name)[\"'][^>]*content=[\"']([^\"']*)[\"']",
+            "<meta[^>]*content=[\"']([^\"']*)[\"'][^>]*name=[\"']\(name)[\"']"
+        ]
+        for p in pats {
+            guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]),
+                  let m = re.firstMatch(in: html, options: [], range: NSRange(html.startIndex..., in: html)),
+                  m.numberOfRanges > 1,
+                  let r = Range(m.range(at: 1), in: html) else { continue }
+            return String(html[r])
+        }
+        return nil
+    }
+
+    private static func httpAudioFast(url: String) -> String? {
+        guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme.hasPrefix("http"),
+              let host = u.host else { return nil }
+        // 1. GET 分集页，取 meta
+        var pageReq = URLRequest(url: u)
+        pageReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        pageReq.timeoutInterval = 10
+        let (pageStatus, pageData) = httpSync(pageReq)
+        guard pageStatus >= 200 && pageStatus < 300 else { return nil }
+        let html = decodeText(pageData)
+        guard let bookId = metaValue(html, name: "_b"),
+              let page = metaValue(html, name: "_cp") else { return nil }
+        let isPay = metaValue(html, name: "_p") ?? "0"
+        // 确认是 guoguo 系 CMS（有 _b/_cp 且页面提到 getneoplay 或 guoguo）
+        guard html.contains("getneoplay") || html.contains("guoguo") || html.contains("ting55") else { return nil }
+
+        // 2. POST API
+        guard let apiURL = URL(string: "\(scheme)://\(host)/?s=api-getneoplay") else { return nil }
+        var apiReq = URLRequest(url: apiURL)
+        apiReq.httpMethod = "POST"
+        apiReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        apiReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        apiReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        apiReq.setValue(url, forHTTPHeaderField: "Referer")
+        apiReq.httpBody = "bookId=\(bookId)&isPay=\(isPay)&page=\(page)".data(using: .utf8)
+        apiReq.timeoutInterval = 10
+        let (apiStatus, apiData) = httpSync(apiReq)
+        guard apiStatus >= 200 && apiStatus < 300 else { return nil }
+        let jsonText = decodeText(apiData).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 3. 解析 JSON 的 url / ourl（ourl 优先，对齐 n2.js）
+        func jsonString(_ key: String) -> String? {
+            guard let re = try? NSRegularExpression(pattern: "\"\(key)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""),
+                  let m = re.firstMatch(in: jsonText, options: [], range: NSRange(jsonText.startIndex..., in: jsonText)),
+                  m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: jsonText) else { return nil }
+            return String(jsonText[r]).replacingOccurrences(of: "\\/", with: "/")
+                    .replacingOccurrences(of: "\\u0026", with: "&")
+        }
+        let audio = jsonString("ourl") ?? jsonString("url") ?? ""
+        guard audio.hasPrefix("http") else { return nil }
+        return audio
     }
 
     // MARK: - sniff：捕获页面网络请求，validate 判定哪个是音频

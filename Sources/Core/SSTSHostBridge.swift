@@ -457,6 +457,7 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
             let ms = opts?.objectForKeyedSubscript("timeout")?.toInt32() ?? 12000
             let script = opts?.objectForKeyedSubscript("script")?.toString()
             let parse = opts?.objectForKeyedSubscript("parse")
+            WebViewSniffer.shared.onLogFast = { [weak self] line in self?.onLog?(line) }
             let out = WebViewSniffer.shared.render(url: url, desktop: desktop,
                                                    scriptJS: script, parse: parse,
                                                    timeout: Double(ms) / 1000.0)
