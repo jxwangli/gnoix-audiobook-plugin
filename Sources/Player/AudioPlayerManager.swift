@@ -290,8 +290,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0 else { break }
                 let frames = Int(buffer.frameLength)
                 var sum: Float = 0
-                // floatChannelData 是「指针的可选」，[0] 又是一层可选，需两层解包
-                if let channels = buffer.floatChannelData, let ch = channels[0] {
+                // floatChannelData 是可选指针；[0] 在第 0 声道数据（新版 SDK 为非 Optional）
+                if let channels = buffer.floatChannelData {
+                    let ch = channels[0]
                     for i in 0..<frames { let x = ch[i]; sum += x * x }
                 }
                 let rms = sqrt(sum / Float(max(frames, 1)))
