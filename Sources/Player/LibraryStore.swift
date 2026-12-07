@@ -55,6 +55,10 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var categoryList: [String] = []   // 【v1.7.0】独立持久化的分类名（支持空分类）
     private var fileURL: URL?
     private var categoryFileURL: URL?
+    // 【v1.1.0】进度写盘节流：记录上次落盘的 (itemID, episodeURL, 秒数)，
+    // 避免 0.25 秒一次的 timeObserver 反复把含数千集的 library.json 全量写盘造成卡顿。
+    private var lastSavedKey = ""
+    private var lastSavedSeconds: TimeInterval = -100
 
     public func configure(dataDirectory: URL) {
         self.fileURL = dataDirectory.appendingPathComponent("library.json")
@@ -106,6 +110,15 @@ public final class LibraryStore: ObservableObject {
         items.contains { $0.sourceID == sourceID && $0.book.bookUrl == bookURL }
     }
 
+    /// 【v1.1.0】仅更新封面：详情页从 bookDetail 拿到真实封面后回写，
+    /// 不覆盖 episodes / 进度（避免进入详情页就把播放记录冲掉）。
+    public func updateCover(itemID: String, coverURL: String) {
+        guard !coverURL.isEmpty, let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+        if items[idx].book.coverUrl == coverURL { return }
+        items[idx].book.coverUrl = coverURL
+        save()
+    }
+
     public func progress(for itemID: String, episodeURL: String) -> TimeInterval {
         items.first { $0.id == itemID }?.episodeProgress[episodeURL] ?? 0
     }
@@ -115,7 +128,21 @@ public final class LibraryStore: ObservableObject {
         items[idx].episodeProgress[episodeURL] = seconds
         items[idx].lastPlayedEpisodeURL = episodeURL
         items[idx].lastPlayedAt = Date()   // 【v1.7.0】最近播放排序
+        // 【v1.1.0】节流：内存进度每次都更新（切集/续播能读到实时值），
+        // 但只有跨过 5 秒阈值、或换了分集时才真正写盘，大幅降低大 JSON 写盘频率。
+        let key = "\(itemID)||\(episodeURL)"
+        if key != lastSavedKey || abs(seconds - lastSavedSeconds) >= 5 {
+            lastSavedKey = key
+            lastSavedSeconds = seconds
+            save()
+        }
+    }
+
+    /// 【v1.1.0】强制把节流中的进度落盘（暂停/切集/退出时调用，避免最后几秒丢失）
+    public func flushProgress() {
+        guard !lastSavedKey.isEmpty else { return }
         save()
+        lastSavedSeconds = -100   // 复位，确保下次同位置变化会再次落盘
     }
 
     public func markFinished(_ itemID: String) {

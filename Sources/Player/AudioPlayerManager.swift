@@ -324,7 +324,12 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         else { player.play(); isPlaying = true }
     }
 
-    public func pause() { player?.pause(); isPlaying = false }
+    public func pause() {
+        player?.pause()
+        isPlaying = false
+        // 【v1.1.0】暂停即强制落盘进度，避免节流窗口内的最后几秒丢失
+        LibraryStore.shared.flushProgress()
+    }
 
     public func stop() {
         playGeneration += 1

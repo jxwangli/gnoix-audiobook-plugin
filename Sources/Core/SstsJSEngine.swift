@@ -22,6 +22,12 @@ public final class SstsJSEngine: @unchecked Sendable {
     private let jsQueue = DispatchQueue(label: "audiobook.js.\(UUID().uuidString)", qos: .userInitiated)
     private(set) var sources: [SstsSource] = []
 
+    /// 【v1.1.0】音频解析缓存：audio() 往往要同步请求章节页 + 嗅探音频地址，
+    /// 重复点播/翻页返回时若每次都重解析会明显卡顿。按「源+分集地址」缓存结果，
+    /// 只在解析出非空地址时缓存（失败不缓存，便于重试）。
+    private let audioCacheLock = NSLock()
+    private var audioCache: [String: SstsAudioInfo] = [:]
+
     public var onLog: ((String) -> Void)? { didSet { bridge.onLog = onLog } }
     public var onToast: ((String) -> Void)? { didSet { bridge.onToast = onToast } }
     public var onProgress: ((String?) -> Void)? { didSet { bridge.onProgress = onProgress } }
@@ -313,6 +319,26 @@ public final class SstsJSEngine: @unchecked Sendable {
     /// 调用源的 audio()：兼容「字符串地址」与「{url, headers} 对象」两种返回值。
     /// 这是 ShunSources 书源能否出声的关键——直接 toString() 对象会得到 "[object Object]"。
     func audioInfo(_ source: SstsSource, episodeUrl: String) -> SstsAudioInfo {
+        let cacheKey = "\(source.id)||\(episodeUrl)"
+        audioCacheLock.lock()
+        if let cached = audioCache[cacheKey] {
+            audioCacheLock.unlock()
+            self.bridge.onLog?("[音频] \(source.name): 命中缓存 \(String(episodeUrl.prefix(60)))")
+            return cached
+        }
+        audioCacheLock.unlock()
+        let result = audioInfoUncached(source, episodeUrl: episodeUrl)
+        // 只缓存非空地址；失败结果不缓存，便于下次重试
+        if !result.url.isEmpty {
+            audioCacheLock.lock()
+            audioCache[cacheKey] = result
+            audioCacheLock.unlock()
+        }
+        return result
+    }
+
+    /// 真实解析（未缓存）——原 audioInfo 实现，命中缓存时跳过。
+    private func audioInfoUncached(_ source: SstsSource, episodeUrl: String) -> SstsAudioInfo {
         self.bridge.onLog?("[音频] \(source.name): 请求分集 \(String(episodeUrl.prefix(90)))")
 
         // ===== 优先：纯 HTTP 直取 guoguo 系 CMS 音频地址 =====

@@ -182,12 +182,17 @@ struct SourceBookDetailView: View {
     @State private var episodes: [SstsEpisode] = []
     @State private var loading = true
     @State private var intro = ""
+    @State private var detailCoverUrl = ""   // 【v1.1.0】bookDetail 真实封面
+    @State private var visibleCount = 120    // 【v1.1.0】分批显示，避免长目录一次性渲染
+
+    private var visibleEpisodes: ArraySlice<SstsEpisode> { episodes.prefix(visibleCount) }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
-                    CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
+                    CoverImage(url: detailCoverUrl.isEmpty ? book.coverUrl : detailCoverUrl,
+                               sourceID: sourceID, fallbackTitle: book.title)
                         .frame(width: 100, height: 140).clipped().cornerRadius(8)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.bold())
@@ -210,8 +215,16 @@ struct SourceBookDetailView: View {
                 Text("目录（\(episodes.count) 集）").font(.headline)
 
                 if loading { ProgressView() } else {
-                    ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, ep in
+                    ForEach(Array(visibleEpisodes.enumerated()), id: \.element.id) { idx, ep in
                         EpisodeRow(episode: ep, index: idx, sourceID: sourceID, book: book, allEpisodes: episodes)
+                            .task {
+                                if idx == visibleCount - 1 && visibleCount < episodes.count {
+                                    visibleCount = min(visibleCount + 120, episodes.count)
+                                }
+                            }
+                    }
+                    if visibleCount < episodes.count {
+                        HStack { Spacer(); ProgressView().frame(maxWidth: 40); Text("已显示 \(visibleCount)/\(episodes.count)").font(.caption2).foregroundColor(.secondary); Spacer() }
                     }
                 }
             }
@@ -229,6 +242,7 @@ struct SourceBookDetailView: View {
         let detail = await Task.detached { source.engine.bookDetail(source, bookUrl: self.book.bookUrl, loadEpisodes: true) }.value
         episodes = detail.episodes
         intro = detail.intro.isEmpty ? book.intro : detail.intro
+        if !detail.coverUrl.isEmpty { detailCoverUrl = detail.coverUrl }
         loading = false
     }
 }

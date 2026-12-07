@@ -55,23 +55,36 @@ final class CoverLoader: @unchecked Sendable {
     }
 
     private func download(url: URL, headers: [String: String]?, to file: URL, key: String) async -> URL? {
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 15
-        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-                     forHTTPHeaderField: "User-Agent")
-        req.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        for (k, v) in headers ?? [:] { req.setValue(v, forHTTPHeaderField: k) }
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard (status == 200 || status == 206), data.count > 100, Self.looksLikeImage(data) else { return nil }
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
-            return file
-        } catch {
-            return nil
+        // 【v1.1.0】防盗链兜底：5.7 系书源普遍没有 coverHeaders 方法，返回 nil，
+        // 导致封面请求无 Referer 被站点 403。这里自动从封面地址推导 Referer
+        // (scheme://host/)，覆盖绝大多数「本域图片只允许本域引用」的站点。
+        var finalHeaders = headers ?? [:]
+        if finalHeaders["Referer"] == nil, let scheme = url.scheme, let host = url.host {
+            finalHeaders["Referer"] = "\(scheme)://\(host)/"
         }
+        let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        // 依次尝试：桌面 UA → 移动 UA，任一成功即缓存返回。
+        for ua in [desktopUA, mobileUA] {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 15
+            req.setValue(ua, forHTTPHeaderField: "User-Agent")
+            req.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            for (k, v) in finalHeaders { req.setValue(v, forHTTPHeaderField: k) }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                // 【v1.1.0】放宽体积门槛：小缩略图可能不足 100 字节，只要能识别为图片即可。
+                guard (status == 200 || status == 206), data.count > 32, Self.looksLikeImage(data) else { continue }
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+                return file
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
     private static func looksLikeImage(_ data: Data) -> Bool {

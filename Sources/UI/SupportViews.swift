@@ -23,19 +23,34 @@ struct BookDetailView: View {
     @State private var reversed = false
     @State private var showBookSettings = false
     @State private var chapterFilter = ""   // 【v1.7.0】官方：筛选章节标题
+    @State private var detailCoverUrl = ""  // 【v1.1.0】bookDetail 返回的真实封面
+    @State private var initialEpisodes = 120 // 【v1.1.0】分批显示，滚动到底再扩容，避免 3977 集一次性渲染
 
+    /// 【v1.1.0】预览取前 N 集：List 虽懒加载，但 3977 行的 enumerated 数组与正文构建仍拖慢首屏。
+    /// 用 lazy + prefix 避免整表复制/过滤，滚动到底再扩容。
     private var orderedEpisodes: [SstsEpisode] {
-        let base = reversed ? item.episodes.reversed() : item.episodes
         let keyword = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        if keyword.isEmpty { return Array(base) }
-        return Array(base).filter { $0.title.localizedCaseInsensitiveContains(keyword) }
+        let match: (SstsEpisode) -> Bool = { ep in
+            keyword.isEmpty || ep.title.localizedCaseInsensitiveContains(keyword)
+        }
+        if reversed {
+            return Array(item.episodes.reversed().lazy.filter(match).prefix(initialEpisodes))
+        }
+        return Array(item.episodes.lazy.filter(match).prefix(initialEpisodes))
+    }
+
+    private var totalEpisodes: Int {
+        let keyword = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return keyword.isEmpty ? item.episodes.count
+            : item.episodes.filter { $0.title.localizedCaseInsensitiveContains(keyword) }.count
     }
 
     var body: some View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                    CoverImage(url: detailCoverUrl.isEmpty ? item.book.coverUrl : detailCoverUrl,
+                               sourceID: item.sourceID, fallbackTitle: item.book.title)
                         .frame(width: 80, height: 110).clipped().cornerRadius(6)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.book.title).font(.headline)
@@ -57,7 +72,7 @@ struct BookDetailView: View {
                 TextField("筛选章节标题", text: $chapterFilter)
                     .textFieldStyle(.roundedBorder)
             }
-            Section("目录（\(orderedEpisodes.count) 集）") {
+            Section("目录（\(totalEpisodes) 集）") {
                 if orderedEpisodes.isEmpty {
                     Text("没有匹配的章节").font(.caption).foregroundColor(.secondary)
                 }
@@ -75,16 +90,43 @@ struct BookDetailView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    // 【v1.1.0】滚动到接近末尾时再扩容一批，丝滑加载长目录
+                    .task {
+                        if idx == orderedEpisodes.count - 1 && initialEpisodes < totalEpisodes {
+                            initialEpisodes = min(initialEpisodes + 120, totalEpisodes)
+                        }
+                    }
+                }
+                if initialEpisodes < totalEpisodes {
+                    HStack { Spacer(); ProgressView().frame(maxWidth: 40); Text("已显示 \(initialEpisodes)/\(totalEpisodes)").font(.caption2).foregroundColor(.secondary); Spacer() }
                 }
             }
         }
         .navigationTitle(item.book.title)
         .navigationBarTitleDisplayMode(.inline)
+        .task { await loadRealCover() }
         .sheet(isPresented: $showBookSettings) {
             BookSettingsSheet(itemID: item.id, bookTitle: item.book.title, defaultCover: item.book.coverUrl)
                 .environmentObject(bookPrefs)
                 .environmentObject(settings)
                 .environmentObject(library)
+        }
+    }
+
+    /// 【v1.1.0】进入详情页时后台拉真实封面：列表页 coverUrl 常为空/缩略，
+    /// 只有 bookDetail 才带回正式封面。拿到后本地显示并回写书架，下次直接可用。
+    private func loadRealCover() async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        let bookURL = item.book.bookUrl
+        let itemID = item.id
+        let detail = await Task.detached {
+            source.engine.bookDetail(source, bookUrl: bookURL, loadEpisodes: false)
+        }.value
+        if !detail.coverUrl.isEmpty {
+            await MainActor.run {
+                detailCoverUrl = detail.coverUrl
+                library.updateCover(itemID: itemID, coverURL: detail.coverUrl)
+            }
         }
     }
 

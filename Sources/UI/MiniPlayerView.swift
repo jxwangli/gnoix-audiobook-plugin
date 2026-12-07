@@ -11,7 +11,7 @@ struct MiniPlayerView: View {
         HStack(spacing: 10) {
             // 封面
             CoverImage(url: player.currentCoverURL, sourceID: player.currentSourceID, fallbackTitle: player.currentTitle)
-                .frame(width: 40, height: 40).clipped().cornerRadius(5)
+                .frame(width: 34, height: 34).clipped().cornerRadius(5)
 
             // 标题 + 进度
             VStack(alignment: .leading, spacing: 3) {
@@ -34,7 +34,7 @@ struct MiniPlayerView: View {
                 player.toggle()
             } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 30)).foregroundColor(.orange)
+                    .font(.system(size: 26)).foregroundColor(.orange)
             }
             .buttonStyle(.plain)
 
@@ -46,9 +46,11 @@ struct MiniPlayerView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        // 【v1.1.0】更紧凑 + 悬浮圆角，避免贴住底部页签造成「页签被挡」观感
+        .padding(.horizontal, 12).padding(.vertical, 5)
         .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 8).padding(.bottom, 4)
         .contentShape(Rectangle())
         .onTapGesture { player.isPlayerExpanded = true }
     }
