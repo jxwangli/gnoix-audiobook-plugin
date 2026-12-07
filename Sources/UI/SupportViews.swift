@@ -12,65 +12,81 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {}
 }
 
-/// 书架条目详情：显示已缓存章节与进度，可继续播放
+/// 书架条目详情：显示封面/进度，点击目录可继续播放（对齐 5.8.1 BookDetailScreen）
 struct BookDetailView: View {
     let item: LibraryItem
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var library: LibraryStore
+    @State private var reversed = false
+
+    private var orderedEpisodes: [SstsEpisode] {
+        reversed ? item.episodes.reversed() : item.episodes
+    }
 
     var body: some View {
         List {
             Section {
-                HStack {
+                HStack(spacing: 14) {
                     AsyncImage(url: URL(string: item.book.coverUrl)) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFit()
                         default: Color.orange.opacity(0.15).overlay(Image(systemName: "book.fill"))
                         }
                     }.frame(width: 80, height: 110).clipped().cornerRadius(6)
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(item.book.title).font(.headline)
-                        Text(item.book.author).font(.caption).foregroundColor(.secondary)
+                        Text(item.book.author.isEmpty ? item.sourceID : item.book.author)
+                            .font(.caption).foregroundColor(.secondary)
+                        Text("共 \(item.episodes.count) 集" + (item.isFinished ? " · 已完结" : ""))
+                            .font(.caption2).foregroundColor(.secondary)
                     }
                 }
             }
+            Section {
+                Button { reversed.toggle() } label: {
+                    Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
+                }
+            }
             Section("目录（\(item.episodes.count) 集）") {
-                ForEach(Array(item.episodes.enumerated()), id: \.element.id) { idx, ep in
-                    HStack {
-                        Image(systemName: "play.circle").foregroundColor(.orange)
-                        Text("\(idx + 1). \(ep.title)").font(.subheadline)
-                        Spacer()
-                        let p = item.episodeProgress[ep.url] ?? 0
-                        if p > 0 { Text("\(Int(p))s").font(.caption2).foregroundColor(.secondary) }
+                ForEach(Array(orderedEpisodes.enumerated()), id: \.element.id) { idx, ep in
+                    Button {
+                        Task { await playEpisode(ep) }
+                    } label: {
+                        HStack {
+                            Image(systemName: player.currentEpisodeURL == ep.url && player.isPlaying ? "pause.circle.fill" : "play.circle")
+                                .foregroundColor(.orange)
+                            Text("\(idx + 1). \(ep.title)").font(.subheadline).foregroundColor(.primary).lineLimit(1)
+                            Spacer()
+                            let p = item.episodeProgress[ep.url] ?? 0
+                            if p > 0 { Text("已听 \(Int(p))s").font(.caption2).foregroundColor(.secondary) }
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
         .navigationTitle(item.book.title)
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private func playEpisode(_ ep: SstsEpisode) async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        if player.currentEpisodeURL == ep.url && player.isPlaying { player.pause(); return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        let itemID = item.id
+        let resume = library.progress(for: itemID, episodeURL: ep.url)
+        await MainActor.run {
+            player.play(url: info.url, title: ep.title, headers: info.headers,
+                        itemID: itemID, episodeURL: ep.url, resumeAt: resume,
+                        coverURL: item.book.coverUrl)
+        }
+    }
 }
 
-/// 设置页：源插件管理入口（作为模块设置页）
+/// 宿主设置页入口：复用完整的 SettingsView（v1.4.0）
 struct AudioBookSettingsView: View {
-    @EnvironmentObject private var registry: SourceRegistry
-    @EnvironmentObject private var library: LibraryStore
-
     var body: some View {
-        List {
-            Section("内容") {
-                NavigationLink { PluginsView() } label: {
-                    Label("听书源插件管理", systemImage: "puzzlepiece.extension")
-                }
-                Text("已安装 \(registry.installed.count) 个插件 / \(registry.allSources.count) 个源")
-                    .font(.caption).foregroundColor(.secondary)
-                Text("书架 \(library.items.count) 本").font(.caption).foregroundColor(.secondary)
-            }
-            Section("关于") {
-                Text("听书插件 · API v1").font(.caption)
-                Text("源插件体系移植自 whykang/ssts--Android").font(.caption2).foregroundColor(.secondary)
-            }
-        }
-        .navigationTitle("听书设置")
+        SettingsView()
     }
 }

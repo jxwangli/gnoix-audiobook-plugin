@@ -13,8 +13,10 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     @Published public private(set) var isPlaying = false
     @Published public private(set) var isBuffering = false
+    @Published public var isPlayerExpanded = false      // 全屏播放页是否展开（MiniPlayer 点击触发）
     @Published public var currentTitle = ""
     @Published public var currentURL = ""
+    @Published public var currentCoverURL = ""          // 当前播放书的封面（MiniPlayer 显示）
     @Published public var duration: TimeInterval = 0
     @Published public var currentTime: TimeInterval = 0
     @Published public var rate: Float = 1.0
@@ -28,7 +30,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var sleepTimer: Timer?
-    private var currentItemID: String?
+    @Published public private(set) var currentItemID: String?
     private var progressStore: (() -> Void)?
     private var statusObserver: NSKeyValueObservation?
     private var playGeneration = 0   // 防止快速切换剧集时的下载竞态
@@ -44,7 +46,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     public func play(url: String, title: String, headers: [String: String]? = nil,
                      itemID: String? = nil, episodeURL: String? = nil,
-                     resumeAt: TimeInterval = 0) {
+                     resumeAt: TimeInterval = 0, coverURL: String? = nil) {
         // 同一集续播不重载
         if url == currentURL, let player, resumeAt == 0, !isBuffering {
             player.play()
@@ -56,6 +58,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
         self.currentURL = url
         self.currentTitle = "缓冲中… \(title)"
+        if let coverURL { self.currentCoverURL = coverURL }
         self.headers = headers
         self.currentItemID = itemID
         self.currentEpisodeURL = episodeURL ?? url

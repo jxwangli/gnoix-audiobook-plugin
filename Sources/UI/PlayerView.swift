@@ -1,84 +1,112 @@
 import SwiftUI
 
-/// 播放页：进度、倍速、音量、定时关闭、快进快退、跳过片头片尾（对齐 ssts）
+/// 【v1.4.0】全屏播放页：对齐 5.8.1 PlayerScreen + SpeedSheet/VolumeSheet/SleepSheet/BookmarkSheet。
 struct PlayerView: View {
     @EnvironmentObject private var player: AudioPlayerManager
-    @State private var showSleepTimer = false
+    @EnvironmentObject private var settings: AppSettingsStore
+    @EnvironmentObject private var bookmarks: BookmarksStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showSpeed = false
+    @State private var showVolume = false
+    @State private var showSleep = false
+    @State private var showBookmarks = false
+    @State private var bookmarkNote = ""
+    @State private var showBookmarkAdded = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Image(systemName: "headphones.circle.fill")
-                    .font(.system(size: 110))
-                    .foregroundColor(.orange.opacity(0.8))
-
-                Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
-                    .font(.title3.bold()).multilineTextAlignment(.center)
-                if player.isBuffering {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("正在下载音频…").font(.caption).foregroundColor(.secondary)
+            VStack(spacing: 20) {
+                // 封面
+                AsyncImage(url: URL(string: player.currentCoverURL)) { phase in
+                    switch phase {
+                    case .success(let img): img.resizable().scaledToFit()
+                    default: Color.orange.opacity(0.15).overlay(Image(systemName: "headphones.circle.fill").font(.system(size: 80)).foregroundColor(.orange))
                     }
                 }
+                .frame(width: 200, height: 200).clipped().cornerRadius(16)
+                .shadow(radius: 8).padding(.top, 10)
 
-                // 进度条
-                VStack(spacing: 6) {
+                Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
+                    .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2)
+                if player.isBuffering {
+                    HStack(spacing: 6) { ProgressView(); Text("正在下载音频…").font(.caption).foregroundColor(.secondary) }
+                }
+
+                // 进度
+                VStack(spacing: 4) {
                     Slider(value: Binding(
                         get: { player.currentTime },
                         set: { new in Task { await player.seek(to: new) } }
                     ), in: 0...max(player.duration, 1))
                     HStack {
-                        Text(formatTime(player.currentTime)).font(.caption).foregroundColor(.secondary)
+                        Text(formatTime(player.currentTime)).font(.caption).foregroundColor(.secondary).monospacedDigit()
                         Spacer()
-                        Text(formatTime(player.duration)).font(.caption).foregroundColor(.secondary)
+                        Text(formatTime(player.duration)).font(.caption).foregroundColor(.secondary).monospacedDigit()
                     }
                 }
+                .padding(.horizontal)
 
-                // 主控制
-                HStack(spacing: 40) {
-                    Button { Task { await player.skip(-15) } } label: {
-                        Image(systemName: "gobackward.15").font(.system(size: 30))
+                // 主控制（快进步长跟随设置）
+                HStack(spacing: 44) {
+                    Button { Task { await player.skip(-Double(settings.seekStep)) } } label: {
+                        Image(systemName: "gobackward").font(.system(size: 32))
                     }
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 64)).foregroundColor(.orange)
+                            .font(.system(size: 68)).foregroundColor(.orange)
                     }
-                    Button { Task { await player.skip(30) } } label: {
-                        Image(systemName: "forward.end.30").font(.system(size: 30))
-                    }
-                }
-
-                // 倍速 / 音量
-                HStack(spacing: 24) {
-                    VStack {
-                        Text("倍速 \(String(format: "%.1f", player.rate))x").font(.caption)
-                        Slider(value: $player.rate, in: 0.5...3.0, step: 0.1).frame(width: 130)
-                    }
-                    VStack {
-                        Text("音量 \(Int(player.volume * 100))%").font(.caption)
-                        Slider(value: Binding(
-                            get: { player.volume },
-                            set: { v in player.setVolume(v) }
-                        ), in: 0...5, step: 0.1).frame(width: 130)
+                    Button { Task { await player.skip(Double(settings.seekStep)) } } label: {
+                        Image(systemName: "forward").font(.system(size: 32))
                     }
                 }
 
-                // 工具
-                HStack(spacing: 20) {
-                    Button { showSleepTimer = true } label: {
-                        Label(player.sleepTimerRemaining.map { "定时 \($0 / 60)分" } ?? "定时关闭",
-                              systemImage: "timer")
-                    }.buttonStyle(.bordered)
-                    Button { player.cancelSleepTimer() } label: { Label("取消定时", systemImage: "timer.slash") }
-                        .buttonStyle(.bordered).disabled(player.sleepTimerRemaining == nil)
+                // 工具栏：对齐 5.8.1 的 Sheet 入口
+                HStack(spacing: 0) {
+                    ToolButton(system: "bookmark", title: "书签") { showBookmarks = true }
+                    ToolButton(system: "timer", title: player.sleepTimerRemaining.map { "\($0 / 60)分" } ?? "定时") { showSleep = true }
+                    ToolButton(system: "speedometer", title: String(format: "%.1fx", player.rate)) { showSpeed = true }
+                    ToolButton(system: "speaker.wave.2", title: "音量") { showVolume = true }
+                    ToolButton(system: "bookmark.fill", title: "记书签") { addBookmark() }
                 }
+                .padding(.horizontal)
 
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding()
-            .navigationTitle("播放")
-            .sheet(isPresented: $showSleepTimer) { SleepTimerSheet() }
+            .navigationTitle("正在播放")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.down") }
+                }
+            }
+            // Sheets
+            .sheet(isPresented: $showSpeed) { SpeedSheet().environmentObject(player) }
+            .sheet(isPresented: $showVolume) { VolumeSheet().environmentObject(player) }
+            .sheet(isPresented: $showSleep) { SleepTimerSheet().environmentObject(player) }
+            .sheet(isPresented: $showBookmarks) { BookmarkSheet().environmentObject(player).environmentObject(bookmarks) }
+            .alert("书签已保存", isPresented: $showBookmarkAdded) {
+                Button("好", role: .cancel) {}
+            }
+            .onAppear {
+                // 应用默认倍速（仅首次打开本集时）
+                if player.rate == 1.0 && settings.defaultSpeed != 1.0 { player.setRate(settings.defaultSpeed) }
+            }
         }
+    }
+
+    private func addBookmark() {
+        let bm = Bookmark(
+            bookID: player.currentItemID ?? "",
+            bookTitle: player.currentTitle,
+            episodeURL: player.currentEpisodeURL ?? player.currentURL,
+            episodeTitle: player.currentTitle,
+            seconds: player.currentTime,
+            note: bookmarkNote
+        )
+        bookmarks.add(bm)
+        showBookmarkAdded = true
     }
 
     private func formatTime(_ t: TimeInterval) -> String {
@@ -88,18 +116,158 @@ struct PlayerView: View {
     }
 }
 
+private struct ToolButton: View {
+    let system: String
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: system).font(.system(size: 22))
+                Text(title).font(.caption2)
+            }
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 倍速
+struct SpeedSheet: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @Environment(\.dismiss) private var dismiss
+    private let speeds: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+    var body: some View {
+        NavigationStack {
+            List(speeds, id: \.self) { s in
+                Button {
+                    player.setRate(s); dismiss()
+                } label: {
+                    HStack {
+                        Text(String(format: "%.2fx", s))
+                        Spacer()
+                        if abs(player.rate - s) < 0.01 { Image(systemName: "checkmark").foregroundColor(.orange) }
+                    }
+                }
+            }
+            .navigationTitle("播放倍速")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+// MARK: - 音量
+struct VolumeSheet: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text("音量 \(Int(player.volume * 100))%").font(.title3.bold())
+                HStack {
+                    Image(systemName: "speaker").foregroundColor(.secondary)
+                    Slider(value: Binding(get: { player.volume }, set: { player.setVolume($0) }), in: 0...5, step: 0.05)
+                    Image(systemName: "speaker.wave.3").foregroundColor(.secondary)
+                }
+                Text("可放大到 500%，适合声音本来就小的书；过大可能失真。")
+                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("音量")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+// MARK: - 定时
 struct SleepTimerSheet: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @Environment(\.dismiss) private var dismiss
     private let options = [5, 10, 15, 30, 45, 60]
     var body: some View {
         NavigationStack {
-            List(options, id: \.self) { m in
-                Button("\(m) 分钟后") { player.setSleepTimer(minutes: m); dismiss() }
+            List {
+                Section {
+                    ForEach(options, id: \.self) { m in
+                        Button("\(m) 分钟后") { player.setSleepTimer(minutes: m); dismiss() }
+                    }
+                }
+                Section {
+                    Button("本集播放完毕后暂停") { player.setSleepTimer(minutes: 0); dismiss() }
+                }
+                if player.sleepTimerRemaining != nil {
+                    Section {
+                        Button(role: .destructive) { player.cancelSleepTimer(); dismiss() } label: {
+                            Label("取消定时", systemImage: "timer.slash")
+                        }
+                    }
+                }
             }
             .navigationTitle("定时关闭")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
         .presentationDetents([.medium])
+    }
+}
+
+// MARK: - 书签列表
+struct BookmarkSheet: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var bookmarks: BookmarksStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if bookmarks.items.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "bookmark").font(.system(size: 44)).foregroundColor(.secondary)
+                        Text("还没有书签").font(.subheadline).foregroundColor(.secondary)
+                        Text("听书时在播放页点「记书签」，即可记下当前位置")
+                            .font(.caption2).foregroundColor(.secondary).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(bookmarks.items) { bm in
+                            Button {
+                                Task { @MainActor in
+                                    player.currentTitle = bm.episodeTitle
+                                    await player.seek(to: bm.seconds)
+                                    dismiss()
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(bm.bookTitle.isEmpty ? "书签" : bm.bookTitle).font(.subheadline).lineLimit(1)
+                                    HStack {
+                                        Text(formatTime(bm.seconds)).font(.caption).monospacedDigit().foregroundColor(.orange)
+                                        if !bm.note.isEmpty { Text(bm.note).font(.caption2).foregroundColor(.secondary).lineLimit(1) }
+                                    }
+                                    Text(bm.createdAt, style: .relative).font(.caption2).foregroundColor(.secondary)
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) { bookmarks.remove(bm) } label: { Label("删除", systemImage: "trash") }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("书签（\(bookmarks.items.count)）")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清空") { bookmarks.clearAll() }.disabled(bookmarks.items.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func formatTime(_ t: TimeInterval) -> String {
+        guard t.isFinite && t >= 0 else { return "0:00" }
+        return String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
     }
 }

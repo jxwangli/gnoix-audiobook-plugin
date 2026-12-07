@@ -182,6 +182,28 @@ struct SourceBookDetailView: View {
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadDetail() }
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookNextEpisode)) { _ in
+            playNextEpisode()
+        }
+    }
+
+    /// 迷你播放器「下一集」：从当前播放分集往后找一集
+    private func playNextEpisode() {
+        guard let current = player.currentEpisodeURL,
+              let idx = episodes.firstIndex(where: { $0.url == current }),
+              idx + 1 < episodes.count else { return }
+        let next = episodes[idx + 1]
+        Task {
+            guard let source = registry.source(byID: sourceID) else { return }
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: next.url) }.value
+            let itemID = "\(sourceID)||\(book.bookUrl)"
+            let resume = library.progress(for: itemID, episodeURL: next.url)
+            await MainActor.run {
+                player.play(url: info.url, title: next.title, headers: info.headers,
+                            itemID: itemID, episodeURL: next.url, resumeAt: resume,
+                            coverURL: book.coverUrl)
+            }
+        }
     }
 
     private func loadDetail() async {
@@ -207,7 +229,7 @@ struct EpisodeRow: View {
             Task { await playEpisode() }
         } label: {
             HStack {
-                Image(systemName: episode.live ? "radio" : (player.currentURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
+                Image(systemName: episode.live ? "radio" : (player.currentEpisodeURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
                     .foregroundColor(.orange)
                 VStack(alignment: .leading) {
                     Text(episode.title).font(.subheadline).lineLimit(1)
@@ -231,6 +253,7 @@ struct EpisodeRow: View {
         let itemID = "\(sourceID)||\(book.bookUrl)"
         let resume = library.progress(for: itemID, episodeURL: episode.url)
         player.play(url: info.url, title: episode.title, headers: info.headers,
-                    itemID: itemID, episodeURL: episode.url, resumeAt: resume)
+                    itemID: itemID, episodeURL: episode.url, resumeAt: resume,
+                    coverURL: book.coverUrl)
     }
 }

@@ -1,0 +1,99 @@
+import SwiftUI
+import GnoixPluginKit
+
+/// 【v1.4.0】设置页：对齐 5.8.1 SettingsScreen 的分组结构。
+/// 播放 / 搜索 / 外观 / 数据 / 关于。所有设置即时持久化到宿主偏好。
+struct SettingsView: View {
+    @EnvironmentObject private var settings: AppSettingsStore
+    @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var bookmarks: BookmarksStore
+    @State private var showClearConfirm = false
+    @State private var cacheSize: Double = 0
+
+    var body: some View {
+        NavigationStack {
+            List {
+                // —— 播放 ——
+                Section("播放") {
+                    Stepper("默认倍速  \(String(format: "%.1f", settings.defaultSpeed))x",
+                            value: Binding(
+                                get: { Int(settings.defaultSpeed * 10) },
+                                set: { settings.setSpeed(Float($0) / 10.0) }
+                            ), in: 5...30)
+                    Toggle("自动播放下一集", isOn: Binding(get: { settings.autoPlayNext }, set: settings.setAutoNext))
+                    Toggle("打开应用后自动播放", isOn: Binding(get: { settings.autoPlayOnLaunch }, set: settings.setAutoLaunch))
+                    Stepper("续播往回退  \(settings.resumeRewind) 秒", value: Binding(get: { settings.resumeRewind }, set: settings.setRewind), in: 0...60, step: 5)
+                    Stepper("快进步长  \(settings.seekStep) 秒", value: Binding(get: { settings.seekStep }, set: settings.setSeekStep), in: 5...60, step: 5)
+                    Toggle("跳过静音", isOn: Binding(get: { settings.skipSilence }, set: settings.setSkipSilence))
+                }
+
+                // —— 片头片尾 ——
+                Section("跳过片头片尾（对所有书生效）") {
+                    Stepper("片头跳过  \(settings.skipIntro) 秒", value: Binding(get: { settings.skipIntro }, set: settings.setSkipIntro), in: 0...300, step: 5)
+                    Stepper("片尾跳过  \(settings.skipOutro) 秒", value: Binding(get: { settings.skipOutro }, set: settings.setSkipOutro), in: 0...300, step: 5)
+                    Text("设为 0 表示不跳过。播放到片头之后开始、离结尾还剩片尾秒数时跳下一集。")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+
+                // —— 定时 ——
+                Section("定时关闭") {
+                    Picker("默认定时", selection: Binding(get: { settings.sleepMinutes }, set: settings.setSleep)) {
+                        Text("关闭").tag(0)
+                        Text("5 分钟").tag(5)
+                        Text("10 分钟").tag(10)
+                        Text("15 分钟").tag(15)
+                        Text("30 分钟").tag(30)
+                        Text("45 分钟").tag(45)
+                        Text("60 分钟").tag(60)
+                    }
+                    Text("开始播放时自动开始计时，到点暂停。也可在播放页单独设置。")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+
+                // —— 搜索 ——
+                Section("搜索") {
+                    Stepper("同时搜索  \(settings.searchConcurrency) 个源", value: Binding(get: { settings.searchConcurrency }, set: settings.setConcurrency), in: 1...12)
+                    Stepper("搜索超时  \(settings.searchTimeout) 秒", value: Binding(get: { settings.searchTimeout }, set: settings.setTimeout), in: 3...30, step: 1)
+                    NavigationLink { PluginsView() } label: {
+                        Label("听书源插件管理", systemImage: "puzzlepiece.extension")
+                    }
+                }
+
+                // —— 数据 ——
+                Section("数据") {
+                    HStack {
+                        Text("书架 / 书签 / 已下载缓存")
+                        Spacer()
+                        Text("\(library.items.count) 本 · \(bookmarks.items.count) 书签 · \(String(format: "%.1f", cacheSize)) MB")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    Button(role: .destructive) { showClearConfirm = true } label: {
+                        Label("清理缓存", systemImage: "trash")
+                    }
+                    Button(role: .destructive) { bookmarks.clearAll() } label: {
+                        Label("删除全部书签", systemImage: "bookmark.slash")
+                    }
+                }
+
+                // —— 关于 ——
+                Section("关于") {
+                    HStack { Text("版本"); Spacer(); Text("1.4.0").foregroundColor(.secondary) }
+                    Text("源插件体系移植自 whykang/ssts。仅做听书内容管理，网络数据由所选书源提供。")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            .navigationTitle("设置")
+            .onAppear { cacheSize = settings.cacheUsageMB }
+            .alert("确认清理缓存", isPresented: $showClearConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("清理", role: .destructive) {
+                    try? settings.clearCache()
+                    cacheSize = settings.cacheUsageMB
+                }
+            } message: {
+                Text("将删除已下载的音频文件，书架、播放记录和书签会保留。")
+            }
+        }
+    }
+}

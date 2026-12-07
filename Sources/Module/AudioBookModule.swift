@@ -33,6 +33,8 @@ public final class AudioBookModule: GnoixModule {
                                                 preferences: context.preferences, logger: context.logger)
         LibraryStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         AudioPlayerManager.shared.configure(dataDirectory: context.storage.dataDirectory)
+        BookmarksStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        AppSettingsStore.shared.configure(preferences: context.preferences, storage: context.storage)
         // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
         AudioFileCache.onLog = { line in
             context.logger.log(line, level: .info, tag: "音频缓存")
@@ -68,7 +70,9 @@ final class AudioBookEnvironmentProvider: NSObject, GnoixModuleEnvironmentProvid
         [
             ("audiobook.registry", SourceRegistry.shared),
             ("audiobook.library", LibraryStore.shared),
-            ("audiobook.player", AudioPlayerManager.shared)
+            ("audiobook.player", AudioPlayerManager.shared),
+            ("audiobook.bookmarks", BookmarksStore.shared),
+            ("audiobook.settings", AppSettingsStore.shared)
         ]
     }
 }
