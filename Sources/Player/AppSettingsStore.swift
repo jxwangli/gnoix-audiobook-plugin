@@ -53,7 +53,7 @@ public final class AppSettingsStore: ObservableObject {
 
     private func str(_ key: String) -> String? { prefs?.string(forKey: prefix + key) }
     private func num(_ key: String) -> Int { prefs?.integer(forKey: prefix + key) ?? 0 }
-    private func flag(_ key: String) -> Bool { prefs?.bool(forKey: prefix + key) }
+    private func flag(_ key: String) -> Bool { prefs?.bool(forKey: prefix + key) ?? false }
     private func set(_ value: Any?, _ key: String) { prefs?.set(value, forKey: prefix + key) }
 
     private func load() {
