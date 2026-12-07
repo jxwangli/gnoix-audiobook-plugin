@@ -132,7 +132,36 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
         return result
     }
 
+    /// 统一请求入口。关键兼容：ssts 书源常把 categoryMenus/search 写死 desktop=true，
+    /// 但国内站点（念音网 nianyin.com、乐听吧 leting8.com 等）对桌面 UA 返回 403/反爬页，
+    /// 导致抓到空 HTML → .nav 等选择器取不到 → 发现页分类与书籍全空、搜索无结果。
+    /// 原版独立 App 能正常出数据，因其桌面请求未被封或会自动回退。
+    /// 这里在 desktop 请求不可用时自动用 mobile UA 重试一次，零侵入书源脚本。
     private func request(url: String, options: [String: Any], followRedirects: Bool = true) -> HTTPResult {
+        let desktop = options["desktop"] as? Bool ?? false
+        var result = requestOnce(url: url, options: options)
+        if desktop && !requestUsable(result) {
+            var mobileOptions = options
+            mobileOptions["desktop"] = false
+            let retry = requestOnce(url: url, options: mobileOptions)
+            if requestUsable(retry) {
+                onLog?("[UA回退] \(url) 桌面\(result.status)→移动\(retry.status)")
+                result = retry
+            }
+        }
+        return result
+    }
+
+    /// 判断一次请求结果是否可用：非 2xx、空内容、典型反爬页均视为不可用，触发 UA 回退。
+    private func requestUsable(_ r: HTTPResult) -> Bool {
+        guard r.status >= 200 && r.status < 300 else { return false }
+        let t = r.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if t.isEmpty || t.contains("403 forbidden") || t.contains("access denied")
+            || t.contains("访问被拒绝") { return false }
+        return true
+    }
+
+    private func requestOnce(url: String, options: [String: Any]) -> HTTPResult {
         var result = HTTPResult(data: Data(), status: 0, text: "", finalURL: url)
         guard let requestURL = URL(string: url) else { return result }
         var req = URLRequest(url: requestURL)
