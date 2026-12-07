@@ -13,8 +13,19 @@ on:
     - cron: '0 * * * *'
 
 jobs:
+  # 快速探针：秒级验证 macOS runner 是否可分配（不跑编译，仅判断调度是否恢复）
+  runner-probe:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: runner 可用性探针
+        run: |
+          echo "✅ macOS runner 已成功分配：$(sw_vers -productVersion) / $(uname -m)"
+          xcodebuild -version | head -2
+
   build:
-    runs-on: macos-13          # Intel runner：排队比 ARM 的 macos-latest 短，交叉编译 arm64 iOS 完全支持
+    needs: runner-probe
+    runs-on: macos-latest       # macos-13 Intel runner 已被 GitHub 退役，全部排队超时；改回主推的 ARM runner
     timeout-minutes: 45
 
     steps:
