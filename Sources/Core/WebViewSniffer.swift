@@ -244,6 +244,9 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     /// guoguo 系 CMS 分集页：静态 HTML 里有 <meta name="_b"/"_cp"/"_p"/>，
     /// POST /?s=api-getneoplay 返回 {url, ourl, status}。全程 HTTP，秒级返回。
     private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    // 【v1.1.0】官方 cms.js 的 guoguoSource.get() 用 desktop=true；分集页 JS 检测到移动 UA
+    // 会 window.location 跳到 m.ting15.com。用桌面 UA 与该跳转逻辑对齐，避免走偏。
+    private static let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     static func httpSync(_ req: URLRequest, timeout: TimeInterval = 10) -> (Int, Data) {
         let sema = DispatchSemaphore(value: 0)
@@ -262,6 +265,32 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         if let s = String(data: data, encoding: .utf8) { return s }
         let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         return String(data: data, encoding: gbk) ?? String(decoding: data, as: UTF8.self)
+    }
+
+    /// 【v1.1.0】把 JSON 字符串里的 \uXXXX（含中文）解码为真实字符。
+    /// 实测念音网音频地址是 `...15-\u65e0\u654c.../0001.m4a`，字面量形式返回 404，
+    /// 解码成中文后返回 206 audio/x-m4a。必须解码才能播放。
+    static func decodeUnicodeEscapes(_ s: String) -> String {
+        guard s.contains("\\u") else { return s }
+        guard let re = try? NSRegularExpression(pattern: "\\\\u([0-9a-fA-F]{4})") else { return s }
+        let ns = s as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        var out = ""
+        var last = 0
+        for m in re.matches(in: s, options: [], range: range) {
+            if m.range.location > last {
+                out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            }
+            if m.numberOfRanges > 1,
+               let hexRange = Range(m.range(at: 1), in: s),
+               let scalarValue = UInt32(s[hexRange], radix: 16),
+               let scalar = Unicode.Scalar(scalarValue) {
+                out.unicodeScalars.append(scalar)
+            }
+            last = m.range.location + m.range.length
+        }
+        if last < ns.length { out += ns.substring(from: last) }
+        return out
     }
 
     static func metaValue(_ html: String, name: String) -> String? {
@@ -283,10 +312,19 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         func L(_ s: String) { log?("[直取] \(s)") }
         guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme.hasPrefix("http"),
               let host = u.host else { L("URL解析失败 \(url)"); return nil }
+        // 【v1.1.0 性能】直取通道仅对已知 guoguo 系站点有效（v5.7 包里是念音网/有听网）。
+        // 旧版对所有源每集都先 GET 一次探测，其他 30+ 源白白多一次网络往返，拖慢进入播放。
+        // 命中白名单才探测；其余直接返回 nil，走源自己的 audio() 流程（零额外开销）。
+        let lcHost = host.lowercased()
+        let guoguoHosts = ["nianyin.com", "ting15.com", "guoguo.org.cn", "ting55"]
+        guard guoguoHosts.contains(where: { lcHost.contains($0) }) else {
+            return nil
+        }
         L("GET分集页 \(host)\(u.path)")
-        // 1. GET 分集页，取 meta
+        // 1. GET 分集页，取 meta（桌面 UA：对齐官方 desktop=true，避开移动跳转）
         var pageReq = URLRequest(url: u)
-        pageReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        pageReq.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
+        pageReq.setValue("\(scheme)://\(host)/", forHTTPHeaderField: "Referer")
         pageReq.timeoutInterval = 10
         let (pageStatus, pageData) = httpSync(pageReq)
         guard pageStatus >= 200 && pageStatus < 300 else { L("分集页HTTP \(pageStatus)"); return nil }
@@ -299,19 +337,22 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         }
         let isPay = metaValue(html, name: "_p") ?? "0"
         L("meta bookId=\(bookId) page=\(page) isPay=\(isPay)")
-        // 确认是 guoguo 系 CMS（有 _b/_cp 且页面提到 getneoplay 或 guoguo）
-        guard html.contains("getneoplay") || html.contains("guoguo") || html.contains("ting55") else {
+        // 确认是 guoguo 系 CMS：必须有 _b/_cp meta，且页面/脚本提到 getneoplay/guoguo/ting55/lianting
+        guard html.contains("getneoplay") || html.contains("guoguo") || html.contains("ting55") || html.contains("lianting") else {
             L("非guoguo系CMS，跳过"); return nil
         }
 
-        // 2. POST API
+        // 2. POST API（对齐官方 n2.js：bookId/isPay/page + xt/l header）
         guard let apiURL = URL(string: "\(scheme)://\(host)/?s=api-getneoplay") else { L("API URL失败"); return nil }
         var apiReq = URLRequest(url: apiURL)
         apiReq.httpMethod = "POST"
-        apiReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        apiReq.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
         apiReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         apiReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         apiReq.setValue(url, forHTTPHeaderField: "Referer")
+        // 官方 n2.js 读取 meta _c → xt、_l → l 作为请求头（部分站点校验）
+        if let xt = metaValue(html, name: "_c"), !xt.isEmpty { apiReq.setValue(xt, forHTTPHeaderField: "xt") }
+        if let lv = metaValue(html, name: "_l"), !lv.isEmpty { apiReq.setValue(lv, forHTTPHeaderField: "l") }
         apiReq.httpBody = "bookId=\(bookId)&isPay=\(isPay)&page=\(page)".data(using: .utf8)
         apiReq.timeoutInterval = 10
         let (apiStatus, apiData) = httpSync(apiReq)
@@ -319,16 +360,26 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         let jsonText = decodeText(apiData).trimmingCharacters(in: .whitespacesAndNewlines)
         L("API返回 \(String(jsonText.prefix(120)))")
 
-        // 3. 解析 JSON 的 url / ourl（ourl 优先，对齐 n2.js）
+        // 3. 解析 JSON 的 url / ourl
+        //    【v1.1.0 决定性修复】官方 n2.js 的逻辑是：ourl 非空用 ourl，ourl 为空才用 url。
+        //    实测念音网返回 {"url":"...0001.m4a","ourl":""} —— ourl 是空字符串。
+        //    旧代码 `jsonString("ourl") ?? jsonString("url")` 在 ourl 为 ""（非 nil）时不会回退，
+        //    导致 audio="" → 播放 0:00 / audio() 回退章节页卡死。必须显式判断空串。
         func jsonString(_ key: String) -> String? {
             guard let re = try? NSRegularExpression(pattern: "\"\(key)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""),
                   let m = re.firstMatch(in: jsonText, options: [], range: NSRange(jsonText.startIndex..., in: jsonText)),
                   m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: jsonText) else { return nil }
-            return String(jsonText[r]).replacingOccurrences(of: "\\/", with: "/")
-                    .replacingOccurrences(of: "\\u0026", with: "&")
+            return decodeUnicodeEscapes(
+                String(jsonText[r]).replacingOccurrences(of: "\\/", with: "/")
+            )
         }
-        let audio = jsonString("ourl") ?? jsonString("url") ?? ""
-        guard audio.hasPrefix("http") else { L("JSON无音频地址"); return nil }
+        let ourl = jsonString("ourl") ?? ""
+        let urlField = jsonString("url") ?? ""
+        let audio = !ourl.hasPrefix("http") ? urlField : ourl
+        guard audio.hasPrefix("http") else {
+            L("JSON无音频地址 ourl=\(ourl.prefix(30)) url=\(urlField.prefix(30))")
+            return nil
+        }
         L("成功 \(String(audio.prefix(100)))")
         return audio
     }
@@ -365,10 +416,12 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         return ""
     }
 
-    /// 默认音频判定：按扩展名 / m3u8 特征
+    /// 默认音频判定：对齐官方 Shun.containsAudioExt —— 地址中「包含」扩展名即算音频
+    /// （官方注释：地址中包含常见音频扩展名）。旧版 hasSuffix 对 /audio/123.mp3/stream 这类会漏判。
     public static func looksLikeMedia(_ url: String) -> Bool {
         let lower = url.lowercased()
-        let cleaned = lower.components(separatedBy: "?").first ?? lower
-        return [".mp3", ".m4a", ".aac", ".wav", ".flac", ".m3u8", ".ogg", ".opus"].contains { cleaned.hasSuffix($0) }
+        guard lower.hasPrefix("http") else { return false }
+        let exts = [".mp3", ".m4a", ".aac", ".wav", ".wma", ".flac", ".m3u8", ".ogg", ".opus", ".m4b", ".ape"]
+        return exts.contains { lower.contains($0) }
     }
 }
