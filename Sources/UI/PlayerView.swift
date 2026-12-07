@@ -5,12 +5,15 @@ struct PlayerView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var settings: AppSettingsStore
     @EnvironmentObject private var bookmarks: BookmarksStore
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var registry: SourceRegistry
     @Environment(\.dismiss) private var dismiss
 
     @State private var showSpeed = false
     @State private var showVolume = false
     @State private var showSleep = false
     @State private var showBookmarks = false
+    @State private var showEpisodes = false
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
 
@@ -67,6 +70,7 @@ struct PlayerView: View {
                     ToolButton(system: "timer", title: player.sleepTimerRemaining.map { "\($0 / 60)分" } ?? "定时") { showSleep = true }
                     ToolButton(system: "speedometer", title: String(format: "%.1fx", player.rate)) { showSpeed = true }
                     ToolButton(system: "speaker.wave.2", title: "音量") { showVolume = true }
+                    ToolButton(system: "list.bullet", title: "选集") { showEpisodes = true }
                     ToolButton(system: "bookmark.fill", title: "记书签") { addBookmark() }
                 }
                 .padding(.horizontal)
@@ -86,6 +90,12 @@ struct PlayerView: View {
             .sheet(isPresented: $showVolume) { VolumeSheet().environmentObject(player) }
             .sheet(isPresented: $showSleep) { SleepTimerSheet().environmentObject(player) }
             .sheet(isPresented: $showBookmarks) { BookmarkSheet().environmentObject(player).environmentObject(bookmarks) }
+            .sheet(isPresented: $showEpisodes) {
+                EpisodeListSheet()
+                    .environmentObject(player)
+                    .environmentObject(library)
+                    .environmentObject(registry)
+            }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}
             }
@@ -269,5 +279,82 @@ struct BookmarkSheet: View {
     private func formatTime(_ t: TimeInterval) -> String {
         guard t.isFinite && t >= 0 else { return "0:00" }
         return String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
+    }
+}
+
+// MARK: - 选集面板（对齐 5.8.1 EpisodeListSheet）
+/// 从当前播放条目的书架记录读取分集列表，点击切换分集，支持正倒序。
+struct EpisodeListSheet: View {
+    @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var registry: SourceRegistry
+    @Environment(\.dismiss) private var dismiss
+    @State private var reversed = false
+
+    private var item: LibraryItem? { library.items.first { $0.id == player.currentItemID } }
+
+    private var ordered: [SstsEpisode] {
+        guard let eps = item?.episodes else { return [] }
+        return reversed ? eps.reversed() : eps
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let item {
+                    List {
+                        Section {
+                            Button { reversed.toggle() } label: {
+                                Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
+                            }
+                        }
+                        Section("共 \(item.episodes.count) 集") {
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { idx, ep in
+                                Button {
+                                    Task { await play(ep, item: item); dismiss() }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: player.currentEpisodeURL == ep.url
+                                              ? "play.circle.fill" : "play.circle")
+                                            .foregroundColor(player.currentEpisodeURL == ep.url ? .orange : .secondary)
+                                        Text("\(idx + 1). \(ep.title)").font(.subheadline).lineLimit(1)
+                                        Spacer()
+                                        let p = item.episodeProgress[ep.url] ?? 0
+                                        if p > 0 { Text("已听 \(Int(p))s").font(.caption2).foregroundColor(.secondary) }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "list.bullet").font(.system(size: 44)).foregroundColor(.secondary)
+                        Text("当前音频没有选集列表").font(.subheadline).foregroundColor(.secondary)
+                        Text("从书架打开书籍后即可在此切换分集")
+                            .font(.caption2).foregroundColor(.secondary).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationTitle("选集")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func play(_ ep: SstsEpisode, item: LibraryItem) async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        let resume = library.progress(for: item.id, episodeURL: ep.url)
+        let p = BookPrefsStore.shared.pref(for: item.id)
+        let cover = p.coverOverride.isEmpty ? item.book.coverUrl : p.coverOverride
+        await MainActor.run {
+            player.play(url: info.url, title: ep.title, headers: info.headers,
+                        itemID: item.id, episodeURL: ep.url, resumeAt: resume, coverURL: cover)
+            if p.speed > 0 { player.setRate(p.speed) }
+        }
     }
 }

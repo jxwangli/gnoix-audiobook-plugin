@@ -223,27 +223,43 @@ struct EpisodeRow: View {
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var radios: RadioStore
 
     var body: some View {
-        Button {
-            Task { await playEpisode() }
-        } label: {
-            HStack {
-                Image(systemName: episode.live ? "radio" : (player.currentEpisodeURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
-                    .foregroundColor(.orange)
-                VStack(alignment: .leading) {
-                    Text(episode.title).font(.subheadline).lineLimit(1)
-                    if !episode.broadcastDate.isEmpty {
-                        Text("\(episode.broadcastDate)").font(.caption2).foregroundColor(.secondary)
+        HStack {
+            Button {
+                Task { await playEpisode() }
+            } label: {
+                HStack {
+                    Image(systemName: episode.live ? "radio" : (player.currentEpisodeURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
+                        .foregroundColor(.orange)
+                    VStack(alignment: .leading) {
+                        Text(episode.title).font(.subheadline).lineLimit(1)
+                        if !episode.broadcastDate.isEmpty {
+                            Text("\(episode.broadcastDate)").font(.caption2).foregroundColor(.secondary)
+                        }
                     }
+                    Spacer()
+                    let progress = library.progress(for: "\(sourceID)||\(book.bookUrl)", episodeURL: episode.url)
+                    if progress > 0 { Text("已听 \(Int(progress))s").font(.caption2).foregroundColor(.secondary) }
                 }
-                Spacer()
-                let progress = library.progress(for: "\(sourceID)||\(book.bookUrl)", episodeURL: episode.url)
-                if progress > 0 { Text("已听 \(Int(progress))s").font(.caption2).foregroundColor(.secondary) }
             }
-            .padding(.vertical, 6)
+            .buttonStyle(.plain)
+            // 【v1.5.0】直播节目收藏到「我的电台」
+            if episode.live {
+                Button {
+                    let station = RadioStation(title: episode.title, episodeURL: episode.url,
+                                               sourceID: sourceID, coverURL: book.coverUrl,
+                                               bookTitle: book.title)
+                    radios.add(station)
+                } label: {
+                    Image(systemName: radios.contains(episode.url) ? "bookmark.fill" : "bookmark")
+                        .foregroundColor(.orange)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 6)
     }
 
     private func playEpisode() async {

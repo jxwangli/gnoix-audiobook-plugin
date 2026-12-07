@@ -34,6 +34,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var progressStore: (() -> Void)?
     private var statusObserver: NSKeyValueObservation?
     private var playGeneration = 0   // 防止快速切换剧集时的下载竞态
+    private var lastObservedTime: TimeInterval = 0  // 收听统计增量基准
 
     private var dataDirectory: URL?
 
@@ -62,6 +63,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         self.headers = headers
         self.currentItemID = itemID
         self.currentEpisodeURL = episodeURL ?? url
+        self.lastObservedTime = 0
         self.isBuffering = true
 
         let ext = (url as NSString).pathExtension.lowercased()
@@ -80,6 +82,19 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 self.startLocalPlayback(localURL: local, title: title, resumeAt: resumeAt)
             }
         }
+    }
+
+    /// 【v1.5.0】直接播放本地音频文件（对齐 5.8.1 本地文件功能）
+    public func playLocalFile(_ fileURL: URL, title: String) {
+        stop()
+        let gen = playGeneration
+        currentURL = fileURL.path
+        currentTitle = title
+        currentItemID = nil
+        currentEpisodeURL = fileURL.path
+        isBuffering = false
+        startLocalPlayback(localURL: fileURL, title: title, resumeAt: 0)
+        _ = gen
     }
 
     /// 用本地文件创建播放器（无需任何请求头，AVPlayer 直接读 file://）
@@ -110,11 +125,18 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
         }
 
+        self.lastObservedTime = 0
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             guard let self else { return }
-            self.currentTime = time.seconds
+            let t = time.seconds
+            // 【v1.5.0】收听统计：只统计正向播放的增量（快进/拖动不计入）
+            if t > self.lastObservedTime, t - self.lastObservedTime < 2 {
+                ListenStatsStore.shared.add(seconds: t - self.lastObservedTime)
+            }
+            self.lastObservedTime = t
+            self.currentTime = t
             if let itemID = self.currentItemID, let ep = self.currentEpisodeURL {
-                LibraryStore.shared.setProgress(itemID: itemID, episodeURL: ep, seconds: time.seconds)
+                LibraryStore.shared.setProgress(itemID: itemID, episodeURL: ep, seconds: t)
             }
         }
 

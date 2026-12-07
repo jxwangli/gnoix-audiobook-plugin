@@ -18,7 +18,10 @@ struct BookDetailView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var bookPrefs: BookPrefsStore
+    @EnvironmentObject private var settings: AppSettingsStore
     @State private var reversed = false
+    @State private var showBookSettings = false
 
     private var orderedEpisodes: [SstsEpisode] {
         reversed ? item.episodes.reversed() : item.episodes
@@ -47,6 +50,9 @@ struct BookDetailView: View {
                 Button { reversed.toggle() } label: {
                     Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
                 }
+                Button { showBookSettings = true } label: {
+                    Label("本书设置", systemImage: "gearshape")
+                }
             }
             Section("目录（\(item.episodes.count) 集）") {
                 ForEach(Array(orderedEpisodes.enumerated()), id: \.element.id) { idx, ep in
@@ -68,6 +74,12 @@ struct BookDetailView: View {
         }
         .navigationTitle(item.book.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showBookSettings) {
+            BookSettingsSheet(itemID: item.id, bookTitle: item.book.title, defaultCover: item.book.coverUrl)
+                .environmentObject(bookPrefs)
+                .environmentObject(settings)
+                .environmentObject(library)
+        }
     }
 
     private func playEpisode(_ ep: SstsEpisode) async {
@@ -76,10 +88,13 @@ struct BookDetailView: View {
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
         let itemID = item.id
         let resume = library.progress(for: itemID, episodeURL: ep.url)
+        let p = bookPrefs.pref(for: itemID)
+        let cover = p.coverOverride.isEmpty ? item.book.coverUrl : p.coverOverride
         await MainActor.run {
             player.play(url: info.url, title: ep.title, headers: info.headers,
                         itemID: itemID, episodeURL: ep.url, resumeAt: resume,
-                        coverURL: item.book.coverUrl)
+                        coverURL: cover)
+            if p.speed > 0 { player.setRate(p.speed) }
         }
     }
 }

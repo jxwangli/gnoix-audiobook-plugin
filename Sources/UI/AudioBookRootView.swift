@@ -2,7 +2,9 @@ import SwiftUI
 import GnoixPluginKit
 
 /// 听书模块根视图：对齐 ssts 5.8.1 的 AppRootV 结构
-/// 5 个主 Tab（书架/发现/搜索/插件/设置）+ MiniPlayer 悬浮条 + 全屏播放页
+/// 【v1.5.0】5 个主 Tab（书架/发现/搜索/书签/设置），对齐 5.8.1 的 TabBar；
+/// 下载/本地/统计/电台/外观/关于 作为二级入口放在「设置」页，避免 TabBar 拥挤。
+/// MiniPlayer 悬浮条 + 全屏播放页覆盖全局。
 @MainActor
 public struct AudioBookRootView: View {
     @EnvironmentObject private var registry: SourceRegistry
@@ -10,20 +12,39 @@ public struct AudioBookRootView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var bookmarks: BookmarksStore
     @EnvironmentObject private var settings: AppSettingsStore
+    @EnvironmentObject private var bookPrefs: BookPrefsStore
+    @EnvironmentObject private var listenStats: ListenStatsStore
+    @EnvironmentObject private var radios: RadioStore
+    @EnvironmentObject private var localFiles: LocalFilesStore
     private let context: GnoixModuleContext
     @State private var selection = 0
 
     public init(context: GnoixModuleContext) { self.context = context }
+
+    /// 主题色：用户自定义优先，否则跟随宿主
+    private var accent: Color {
+        if !settings.accentHex.isEmpty, let c = Color(hex: settings.accentHex) { return c }
+        return context.theme.accentColor
+    }
+
+    private var scheme: ColorScheme? {
+        switch settings.colorScheme {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
 
     public var body: some View {
         TabView(selection: $selection) {
             LibraryView().tabItem { Label("书架", systemImage: "books.vertical") }.tag(0)
             DiscoverView().tabItem { Label("发现", systemImage: "square.grid.2x2") }.tag(1)
             SearchView().tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(2)
-            PluginsView().tabItem { Label("插件", systemImage: "puzzlepiece.extension") }.tag(3)
+            BookmarksView().tabItem { Label("书签", systemImage: "bookmark") }.tag(3)
             SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
         }
-        .tint(context.theme.accentColor)
+        .tint(accent)
+        .preferredColorScheme(scheme)
         // MiniPlayer 悬浮在 TabBar 上方：有播放内容且全屏未展开时显示
         .safeAreaInset(edge: .bottom) {
             if !player.currentURL.isEmpty && !player.isPlayerExpanded {
@@ -37,6 +58,10 @@ public struct AudioBookRootView: View {
                 .environmentObject(player)
                 .environmentObject(bookmarks)
                 .environmentObject(settings)
+                .environmentObject(bookPrefs)
+                .environmentObject(listenStats)
+                .environmentObject(radios)
+                .environmentObject(localFiles)
         }
         .onAppear {
             registry.configureIfNeeded(dataDirectory: context.storage.dataDirectory,
@@ -46,7 +71,23 @@ public struct AudioBookRootView: View {
             player.configure(dataDirectory: context.storage.dataDirectory)
             bookmarks.configure(dataDirectory: context.storage.dataDirectory)
             settings.configure(preferences: context.preferences, storage: context.storage)
+            bookPrefs.configure(dataDirectory: context.storage.dataDirectory)
+            listenStats.configure(dataDirectory: context.storage.dataDirectory)
+            radios.configure(dataDirectory: context.storage.dataDirectory)
+            localFiles.configure(dataDirectory: context.storage.dataDirectory)
         }
+    }
+}
+
+/// 主题色 hex 解析（支持 #RRGGBB）
+extension Color {
+    init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = Int(s, radix: 16) else { return nil }
+        self.init(red: Double((v >> 16) & 0xFF) / 255,
+                  green: Double((v >> 8) & 0xFF) / 255,
+                  blue: Double(v & 0xFF) / 255)
     }
 }
 

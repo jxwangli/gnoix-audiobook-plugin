@@ -31,6 +31,7 @@ public final class AppSettingsStore: ObservableObject {
 
     // —— 外观 ——
     @Published public var accentHex: String = ""           // 空=跟随宿主主题
+    @Published public var colorScheme: Int = 0             // 0=跟随系统 1=浅色 2=深色
 
     private init() {}
 
@@ -72,6 +73,7 @@ public final class AppSettingsStore: ObservableObject {
         searchConcurrency = num("concur"); if searchConcurrency <= 0 { searchConcurrency = 4 }
         searchTimeout = num("timeout"); if searchTimeout <= 0 { searchTimeout = 12 }
         accentHex = str("accent") ?? ""
+        colorScheme = num("scheme")
         if let raw = str("history"), !raw.isEmpty { searchHistory = raw.components(separatedBy: "\u{1F}").filter { !$0.isEmpty } }
     }
 
@@ -88,6 +90,7 @@ public final class AppSettingsStore: ObservableObject {
     public func setConcurrency(_ v: Int) { searchConcurrency = v; set(v, "concur") }
     public func setTimeout(_ v: Int) { searchTimeout = v; set(v, "timeout") }
     public func setAccent(_ hex: String) { accentHex = hex; set(hex, "accent") }
+    public func setColorScheme(_ v: Int) { colorScheme = v; set(v, "scheme") }
 
     public func addHistory(_ keyword: String) {
         let k = keyword.trimmingCharacters(in: .whitespacesAndNewlines)

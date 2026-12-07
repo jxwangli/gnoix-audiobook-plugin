@@ -1,5 +1,19 @@
 import Foundation
 
+/// 【v1.5.0】单个已下载音频文件（供下载管理页展示）
+public struct CachedAudioFile: Identifiable, Hashable {
+    public var id: String { fileName }
+    public let fileName: String
+    public let sizeBytes: Int64
+    public let date: Date
+
+    public init(fileName: String, sizeBytes: Int64, date: Date) {
+        self.fileName = fileName
+        self.sizeBytes = sizeBytes
+        self.date = date
+    }
+}
+
 /// 【v1.3.0】本地音频文件缓存（对齐官方 ssts 5.8.1 的 RangelessLoader 思路）
 ///
 /// 为什么放弃本地 HTTP 代理：
@@ -103,6 +117,48 @@ final class AudioFileCache: @unchecked Sendable {
             Self.onLog?("[音频缓存] 下载失败 \(error.localizedDescription)")
             return nil
         }
+    }
+
+    // MARK: - 下载管理（对齐 5.8.1 Downloads）
+
+    /// 缓存目录（供下载管理页展示）
+    public var cacheDirectoryURL: URL? {
+        lock.lock(); defer { lock.unlock() }
+        return dataDir?.appendingPathComponent("audio_cache", isDirectory: true)
+    }
+
+    /// 列出已下载（缓存）的音频文件
+    public func cachedFiles() -> [CachedAudioFile] {
+        guard let base = cacheDirectoryURL,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return [] }
+        var result: [CachedAudioFile] = []
+        for name in names {
+            let file = base.appendingPathComponent(name)
+            guard let attrs = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = attrs.fileSize, size > 1024 else { continue }
+            result.append(CachedAudioFile(fileName: name,
+                                          sizeBytes: Int64(size),
+                                          date: attrs.contentModificationDate ?? Date()))
+        }
+        return result.sorted { $0.date > $1.date }
+    }
+
+    /// 删除单个缓存文件
+    @discardableResult
+    public func removeCachedFile(fileName: String) -> Bool {
+        guard let base = cacheDirectoryURL else { return false }
+        let file = base.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        return (try? FileManager.default.removeItem(at: file)) != nil
+    }
+
+    /// 清空缓存目录
+    @discardableResult
+    public func clearAllCachedFiles() -> Int {
+        guard let base = cacheDirectoryURL else { return 0 }
+        let files = cachedFiles()
+        for f in files { try? FileManager.default.removeItem(at: base.appendingPathComponent(f.fileName)) }
+        return files.count
     }
 
     // MARK: - 工具

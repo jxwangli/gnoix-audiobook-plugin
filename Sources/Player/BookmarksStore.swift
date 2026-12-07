@@ -64,6 +64,14 @@ public final class BookmarksStore: ObservableObject {
         save()
     }
 
+    /// 【v1.5.0】更新书签备注
+    public func update(_ bookmark: Bookmark, note: String) {
+        if let idx = items.firstIndex(where: { $0.id == bookmark.id }) {
+            items[idx].note = note
+            save()
+        }
+    }
+
     public func removeAll(bookID: String) {
         items.removeAll { $0.bookID == bookID }
         save()

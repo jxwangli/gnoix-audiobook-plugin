@@ -1,8 +1,8 @@
 import SwiftUI
 import GnoixPluginKit
 
-/// 【v1.4.0】设置页：对齐 5.8.1 SettingsScreen 的分组结构。
-/// 播放 / 搜索 / 外观 / 数据 / 关于。所有设置即时持久化到宿主偏好。
+/// 【v1.4.0 / v1.5.0】设置页：对齐 5.8.1 SettingsScreen 的分组结构。
+/// v1.5.0 新增二级入口：下载管理 / 本地文件 / 收听统计 / 我的电台 / 外观 / 账号 / 关于。
 struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettingsStore
     @EnvironmentObject private var registry: SourceRegistry
@@ -14,6 +14,28 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                // —— 功能入口（v1.5.0） ——
+                Section("功能") {
+                    NavigationLink { DownloadsView() } label: {
+                        Label("下载管理", systemImage: "square.and.arrow.down")
+                    }
+                    NavigationLink { LocalFilesView() } label: {
+                        Label("本地文件", systemImage: "folder")
+                    }
+                    NavigationLink { RadioView() } label: {
+                        Label("我的电台", systemImage: "radio")
+                    }
+                    NavigationLink { StatsView() } label: {
+                        Label("收听统计", systemImage: "chart.bar")
+                    }
+                    NavigationLink { AccountsView() } label: {
+                        Label("账号与登录", systemImage: "person.crop.circle")
+                    }
+                    NavigationLink { AppearanceView() } label: {
+                        Label("外观主题", systemImage: "paintbrush")
+                    }
+                }
+
                 // —— 播放 ——
                 Section("播放") {
                     Stepper("默认倍速  \(String(format: "%.1f", settings.defaultSpeed))x",
@@ -32,7 +54,7 @@ struct SettingsView: View {
                 Section("跳过片头片尾（对所有书生效）") {
                     Stepper("片头跳过  \(settings.skipIntro) 秒", value: Binding(get: { settings.skipIntro }, set: settings.setSkipIntro), in: 0...300, step: 5)
                     Stepper("片尾跳过  \(settings.skipOutro) 秒", value: Binding(get: { settings.skipOutro }, set: settings.setSkipOutro), in: 0...300, step: 5)
-                    Text("设为 0 表示不跳过。播放到片头之后开始、离结尾还剩片尾秒数时跳下一集。")
+                    Text("设为 0 表示不跳过。单本可在书籍详情页单独覆盖。")
                         .font(.caption2).foregroundColor(.secondary)
                 }
 
@@ -78,9 +100,10 @@ struct SettingsView: View {
 
                 // —— 关于 ——
                 Section("关于") {
-                    HStack { Text("版本"); Spacer(); Text("1.4.0").foregroundColor(.secondary) }
-                    Text("源插件体系移植自 whykang/ssts。仅做听书内容管理，网络数据由所选书源提供。")
-                        .font(.caption2).foregroundColor(.secondary)
+                    NavigationLink { AboutView() } label: {
+                        Label("关于与更新说明", systemImage: "info.circle")
+                    }
+                    HStack { Text("版本"); Spacer(); Text("1.5.0").foregroundColor(.secondary) }
                 }
             }
             .navigationTitle("设置")

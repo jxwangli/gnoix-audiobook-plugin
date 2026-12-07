@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.0.0"
+            version: "1.5.0"
         )
     }
 
@@ -35,6 +35,11 @@ public final class AudioBookModule: GnoixModule {
         AudioPlayerManager.shared.configure(dataDirectory: context.storage.dataDirectory)
         BookmarksStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         AppSettingsStore.shared.configure(preferences: context.preferences, storage: context.storage)
+        // 【v1.5.0】新功能存储：单书设置 / 收听统计 / 电台 / 本地文件
+        BookPrefsStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        ListenStatsStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        RadioStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        LocalFilesStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
         AudioFileCache.onLog = { line in
             context.logger.log(line, level: .info, tag: "音频缓存")
@@ -72,7 +77,11 @@ final class AudioBookEnvironmentProvider: NSObject, GnoixModuleEnvironmentProvid
             ("audiobook.library", LibraryStore.shared),
             ("audiobook.player", AudioPlayerManager.shared),
             ("audiobook.bookmarks", BookmarksStore.shared),
-            ("audiobook.settings", AppSettingsStore.shared)
+            ("audiobook.settings", AppSettingsStore.shared),
+            ("audiobook.bookPrefs", BookPrefsStore.shared),
+            ("audiobook.listenStats", ListenStatsStore.shared),
+            ("audiobook.radios", RadioStore.shared),
+            ("audiobook.localFiles", LocalFilesStore.shared)
         ]
     }
 }
