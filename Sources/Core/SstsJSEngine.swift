@@ -51,12 +51,8 @@ public final class SstsJSEngine: @unchecked Sendable {
         // registerSource：捕获脚本注册的源对象
         let register: @convention(block) (JSValue) -> Void = { [weak self] obj in
             guard let self else { return }
-            // 注意：JSValue.toString() 对 undefined/null 会返回字符串 "undefined"/"null"，
-            // 导致 `?? 默认值` 兜底失效（界面上显示 undefined）。必须显式判断。
             func safeStr(_ key: String, _ fallback: String = "") -> String {
-                guard let v = obj.objectForKeyedSubscript(key), !v.isUndefined, !v.isNull else { return fallback }
-                let s = v.toString() ?? fallback
-                return (s.isEmpty || s == "undefined" || s == "null") ? fallback : s
+                SstsJSEngine.safeStr(obj.objectForKeyedSubscript(key), fallback)
             }
             let id = safeStr("id")
             guard !id.isEmpty else {
@@ -84,7 +80,8 @@ public final class SstsJSEngine: @unchecked Sendable {
 
         // str(json, 'data.list.0.name', 默认'') —— 点路径取值
         let strFn: @convention(block) (JSValue, String, JSValue?) -> String = { root, path, def in
-            SstsJSEngine.value(at: path, in: root)?.toString() ?? (def?.toString() ?? "")
+            let v = SstsJSEngine.safeStr(SstsJSEngine.value(at: path, in: root))
+            return v.isEmpty ? SstsJSEngine.safeStr(def) : v
         }
         ctx.setObject(strFn, forKeyedSubscript: "str" as NSString)
 
@@ -157,6 +154,15 @@ public final class SstsJSEngine: @unchecked Sendable {
             if cur?.isUndefined ?? true { return nil }
         }
         return cur
+    }
+
+    /// 安全读取 JSValue 字符串：JavaScriptCore 里对 undefined/null 调用 toString()
+    /// 会返回字面字符串 "undefined"/"null"，导致 `?? ""` 兜底失效，界面上显示
+    /// "undefined"、封面 URL 变成非法的 "undefined"。必须显式判断后取空串。
+    static func safeStr(_ v: JSValue?, _ fallback: String = "") -> String {
+        guard let v, !v.isUndefined, !v.isNull else { return fallback }
+        let s = v.toString() ?? fallback
+        return (s == "undefined" || s == "null") ? fallback : s
     }
 
     static func jsStringLiteral(_ s: String) -> String {
@@ -242,14 +248,14 @@ public final class SstsJSEngine: @unchecked Sendable {
             // 关键：toArray() 的元素仍是 JSValue，必须用 objectForKeyedSubscript 取字段。
             // 之前写成 `item as? [AnyHashable: Any]` 会把所有元素过滤掉，导致发现页一直空。
             guard let menu = v.objectAtIndexedSubscript(i), !menu.isNull, !menu.isUndefined else { continue }
-            let title = menu.objectForKeyedSubscript("title")?.toString() ?? ""
+            let title = SstsJSEngine.safeStr(menu.objectForKeyedSubscript("title"))
             var tabs: [SstsCategoryTab] = []
             if let tabsVal = menu.objectForKeyedSubscript("tabs"), tabsVal.isArray {
                 let tabCount = tabsVal.toArray()?.count ?? 0
                 for j in 0..<tabCount {
                     guard let t = tabsVal.objectAtIndexedSubscript(j) else { continue }
-                    let tt = t.objectForKeyedSubscript("title")?.toString() ?? ""
-                    let u = t.objectForKeyedSubscript("url")?.toString() ?? ""
+                    let tt = SstsJSEngine.safeStr(t.objectForKeyedSubscript("title"))
+                    let u = SstsJSEngine.safeStr(t.objectForKeyedSubscript("url"))
                     guard !tt.isEmpty || !u.isEmpty else { continue }
                     tabs.append(SstsCategoryTab(title: tt, url: u))
                 }
@@ -266,7 +272,7 @@ public final class SstsJSEngine: @unchecked Sendable {
             books: parseBooks(v.objectForKeyedSubscript("books")),
             currentPage: Int(v.objectForKeyedSubscript("currentPage")?.toInt32() ?? 1),
             totalPage: Int(v.objectForKeyedSubscript("totalPage")?.toInt32() ?? 1),
-            nextUrl: v.objectForKeyedSubscript("nextUrl")?.toString() ?? ""
+            nextUrl: SstsJSEngine.safeStr(v.objectForKeyedSubscript("nextUrl"))
         )
     }
 
@@ -277,12 +283,12 @@ public final class SstsJSEngine: @unchecked Sendable {
         let episodes = parseEpisodes(v.objectForKeyedSubscript("episodes"))
         return SstsBookDetail(
             episodes: episodes,
-            intro: v.objectForKeyedSubscript("intro")?.toString() ?? "",
-            author: v.objectForKeyedSubscript("author")?.toString() ?? "",
-            artist: v.objectForKeyedSubscript("artist")?.toString() ?? "",
-            coverUrl: v.objectForKeyedSubscript("coverUrl")?.toString() ?? "",
-            title: v.objectForKeyedSubscript("title")?.toString() ?? "",
-            status: v.objectForKeyedSubscript("status")?.toString() ?? ""
+            intro: SstsJSEngine.safeStr(v.objectForKeyedSubscript("intro")),
+            author: SstsJSEngine.safeStr(v.objectForKeyedSubscript("author")),
+            artist: SstsJSEngine.safeStr(v.objectForKeyedSubscript("artist")),
+            coverUrl: SstsJSEngine.safeStr(v.objectForKeyedSubscript("coverUrl")),
+            title: SstsJSEngine.safeStr(v.objectForKeyedSubscript("title")),
+            status: SstsJSEngine.safeStr(v.objectForKeyedSubscript("status"))
         )
     }
 
@@ -303,12 +309,12 @@ public final class SstsJSEngine: @unchecked Sendable {
             return SstsAudioInfo(url: episodeUrl, headers: nil)
         }
         if v.isString {
-            let url = v.toString() ?? ""
+            let url = SstsJSEngine.safeStr(v)
             return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url,
                                  headers: audioHeaders(source, audioUrl: url))
         }
         if v.isObject {
-            let url = v.objectForKeyedSubscript("url")?.toString() ?? ""
+            let url = SstsJSEngine.safeStr(v.objectForKeyedSubscript("url"))
             var headersDict: [String: String]? = nil
             if let headersValue = v.objectForKeyedSubscript("headers") {
                 headersDict = parseHeaders(headersValue)
@@ -332,7 +338,7 @@ public final class SstsJSEngine: @unchecked Sendable {
         for i in 0..<count {
             guard let k = keys.objectAtIndexedSubscript(i)?.toString(),
                   let v = value.objectForKeyedSubscript(k) else { continue }
-            result[k] = v.toString() ?? ""
+            result[k] = SstsJSEngine.safeStr(v)
         }
         return result.isEmpty ? nil : result
     }
@@ -352,16 +358,16 @@ public final class SstsJSEngine: @unchecked Sendable {
         for i in 0..<count {
             // toArray() 元素仍是 JSValue，必须逐字段用 objectForKeyedSubscript 取。
             guard let d = value.objectAtIndexedSubscript(i), !d.isNull, !d.isUndefined else { continue }
-            let url = d.objectForKeyedSubscript("bookUrl")?.toString() ?? ""
-            guard !url.isEmpty else { continue }
+            let url = SstsJSEngine.safeStr(d.objectForKeyedSubscript("bookUrl"))
+            guard !url.isEmpty && url != "undefined" else { continue }
             books.append(SstsBook(
-                coverUrl: d.objectForKeyedSubscript("coverUrl")?.toString() ?? "",
+                coverUrl: SstsJSEngine.safeStr(d.objectForKeyedSubscript("coverUrl")),
                 bookUrl: url,
-                title: d.objectForKeyedSubscript("title")?.toString() ?? "",
-                author: d.objectForKeyedSubscript("author")?.toString() ?? "",
-                artist: d.objectForKeyedSubscript("artist")?.toString() ?? "",
-                intro: d.objectForKeyedSubscript("intro")?.toString() ?? "",
-                status: d.objectForKeyedSubscript("status")?.toString() ?? ""
+                title: SstsJSEngine.safeStr(d.objectForKeyedSubscript("title")),
+                author: SstsJSEngine.safeStr(d.objectForKeyedSubscript("author")),
+                artist: SstsJSEngine.safeStr(d.objectForKeyedSubscript("artist")),
+                intro: SstsJSEngine.safeStr(d.objectForKeyedSubscript("intro")),
+                status: SstsJSEngine.safeStr(d.objectForKeyedSubscript("status"))
             ))
         }
         return books
@@ -372,7 +378,7 @@ public final class SstsJSEngine: @unchecked Sendable {
         var episodes: [SstsEpisode] = []
         for i in 0..<count {
             guard let d = value.objectAtIndexedSubscript(i), !d.isNull, !d.isUndefined else { continue }
-            let url = d.objectForKeyedSubscript("url")?.toString() ?? ""
+            let url = SstsJSEngine.safeStr(d.objectForKeyedSubscript("url"))
             guard !url.isEmpty else { continue }
             var startTime: Int64 = 0
             if let st = d.objectForKeyedSubscript("startTime"), !st.isUndefined, !st.isNull {
@@ -384,11 +390,11 @@ public final class SstsJSEngine: @unchecked Sendable {
             let isFree = isFreeVal?.isUndefined == false && isFreeVal?.isNull == false ? (isFreeVal?.toBool() ?? true) : true
             let live = liveVal?.isUndefined == false && liveVal?.isNull == false ? (liveVal?.toBool() ?? false) : false
             episodes.append(SstsEpisode(
-                title: d.objectForKeyedSubscript("title")?.toString() ?? "",
+                title: SstsJSEngine.safeStr(d.objectForKeyedSubscript("title")),
                 url: url,
                 isFree: isFree,
                 live: live,
-                broadcastDate: d.objectForKeyedSubscript("broadcastDate")?.toString() ?? "",
+                broadcastDate: SstsJSEngine.safeStr(d.objectForKeyedSubscript("broadcastDate")),
                 startTime: startTime
             ))
         }
