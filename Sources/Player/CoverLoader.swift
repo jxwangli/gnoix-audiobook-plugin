@@ -105,7 +105,10 @@ final class CoverLoader: @unchecked Sendable {
         guard let dir = cacheDirectoryURL,
               let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         var total: Int64 = 0
-        for f in files { total += Int64(try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+        for f in files {
+            let size = (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            total += Int64(size)
+        }
         return Double(total) / 1024 / 1024
     }
 
