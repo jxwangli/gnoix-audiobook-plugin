@@ -76,6 +76,8 @@ public struct AudioBookRootView: View {
             radios.configure(dataDirectory: context.storage.dataDirectory)
             localFiles.configure(dataDirectory: context.storage.dataDirectory)
             CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
+            // 【v1.7.0】注入缓存上限（MB→字节）
+            AudioFileCache.limitBytes = settings.cacheLimitMB > 0 ? Int64(settings.cacheLimitMB) * 1024 * 1024 : 0
         }
         // 【v1.6.0】发现页搜索图标 → 切到搜索 Tab
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearch)) { _ in

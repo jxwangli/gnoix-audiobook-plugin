@@ -9,6 +9,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var bookmarks: BookmarksStore
     @State private var showClearConfirm = false
+    @State private var showClearRecordsConfirm = false
     @State private var cacheSize: Double = 0
 
     var body: some View {
@@ -72,7 +73,8 @@ struct SettingsView: View {
                         Text("45 分钟").tag(45)
                         Text("60 分钟").tag(60)
                     }
-                    Text("开始播放时自动开始计时，到点暂停。也可在播放页单独设置。")
+                    Toggle("定时结束后接着播", isOn: Binding(get: { settings.sleepResume }, set: settings.setSleepResume))
+                    Text("开始播放时自动开始计时，到点暂停。开启「接着播」后，到点暂停会自动续播并重新计时。")
                         .font(.caption2).foregroundColor(.secondary)
                 }
 
@@ -99,6 +101,18 @@ struct SettingsView: View {
                     Button(role: .destructive) { bookmarks.clearAll() } label: {
                         Label("删除全部书签", systemImage: "bookmark.slash")
                     }
+                    // 【v1.7.0】缓存上限（对齐 5.8.1 可设缓存上限）
+                    Picker("缓存上限", selection: Binding(get: { settings.cacheLimitMB }, set: settings.setCacheLimit)) {
+                        Text("不限").tag(0)
+                        Text("100 MB").tag(100)
+                        Text("500 MB").tag(500)
+                        Text("1 GB").tag(1000)
+                        Text("2 GB").tag(2000)
+                    }
+                    // 【v1.7.0】删除播放记录（官方：删除播放记录）
+                    Button(role: .destructive) { showClearRecordsConfirm = true } label: {
+                        Label("删除播放记录", systemImage: "clock.arrow.circlepath")
+                    }
                 }
 
                 // —— 关于 ——
@@ -119,6 +133,12 @@ struct SettingsView: View {
                 }
             } message: {
                 Text("将删除已下载的音频文件，书架、播放记录和书签会保留。")
+            }
+            .alert("删除播放记录", isPresented: $showClearRecordsConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { library.clearPlaybackRecords() }
+            } message: {
+                Text("将清除所有收听进度，书架上的书和书签会保留。")
             }
         }
     }

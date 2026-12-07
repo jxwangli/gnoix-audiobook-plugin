@@ -190,6 +190,7 @@ struct VolumeSheet: View {
 // MARK: - 定时
 struct SleepTimerSheet: View {
     @EnvironmentObject private var player: AudioPlayerManager
+    @EnvironmentObject private var settings: AppSettingsStore
     @Environment(\.dismiss) private var dismiss
     private let options = [5, 10, 15, 30, 45, 60]
     var body: some View {
@@ -197,11 +198,23 @@ struct SleepTimerSheet: View {
             List {
                 Section {
                     ForEach(options, id: \.self) { m in
-                        Button("\(m) 分钟后") { player.setSleepTimer(minutes: m); dismiss() }
+                        Button("\(m) 分钟后") {
+                            player.setSleepTimer(minutes: m, resume: settings.sleepResume)
+                            dismiss()
+                        }
                     }
                 }
                 Section {
                     Button("本集播放完毕后暂停") { player.setSleepTimer(minutes: 0); dismiss() }
+                }
+                // 【v1.7.0】官方：定时结束后接着播
+                Section {
+                    Toggle("定时结束后接着播", isOn: Binding(
+                        get: { settings.sleepResume },
+                        set: { settings.setSleepResume($0) }
+                    ))
+                } footer: {
+                    Text("开启后，定时到点会暂停一会儿再自动续播，并按原时长重新计时。")
                 }
                 if player.sleepTimerRemaining != nil {
                     Section {
@@ -214,7 +227,7 @@ struct SleepTimerSheet: View {
             .navigationTitle("定时关闭")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 

@@ -22,9 +22,13 @@ struct BookDetailView: View {
     @EnvironmentObject private var settings: AppSettingsStore
     @State private var reversed = false
     @State private var showBookSettings = false
+    @State private var chapterFilter = ""   // 【v1.7.0】官方：筛选章节标题
 
     private var orderedEpisodes: [SstsEpisode] {
-        reversed ? item.episodes.reversed() : item.episodes
+        let base = reversed ? item.episodes.reversed() : item.episodes
+        let keyword = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        if keyword.isEmpty { return Array(base) }
+        return Array(base).filter { $0.title.localizedCaseInsensitiveContains(keyword) }
     }
 
     var body: some View {
@@ -49,8 +53,14 @@ struct BookDetailView: View {
                 Button { showBookSettings = true } label: {
                     Label("本书设置", systemImage: "gearshape")
                 }
+                // 【v1.7.0】官方：筛选章节标题
+                TextField("筛选章节标题", text: $chapterFilter)
+                    .textFieldStyle(.roundedBorder)
             }
-            Section("目录（\(item.episodes.count) 集）") {
+            Section("目录（\(orderedEpisodes.count) 集）") {
+                if orderedEpisodes.isEmpty {
+                    Text("没有匹配的章节").font(.caption).foregroundColor(.secondary)
+                }
                 ForEach(Array(orderedEpisodes.enumerated()), id: \.element.id) { idx, ep in
                     Button {
                         Task { await playEpisode(ep) }

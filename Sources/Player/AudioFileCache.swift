@@ -30,6 +30,8 @@ final class AudioFileCache: @unchecked Sendable {
     static let shared = AudioFileCache()
     /// 日志回调（宿主注入，便于真机日志面板验证）
     static var onLog: ((String) -> Void)?
+    /// 【v1.7.0】缓存上限（字节，0=不限），由设置在启动时注入
+    static var limitBytes: Int64 = 0
 
     private let lock = NSLock()
     private var dataDir: URL?
@@ -112,6 +114,7 @@ final class AudioFileCache: @unchecked Sendable {
             try? FileManager.default.removeItem(at: file)
             try FileManager.default.moveItem(at: tmp, to: file)
             Self.onLog?("[音频缓存] 已保存 \(data.count / 1024)KB -> \(file.lastPathComponent)")
+            Self.enforceLimitIfNeeded(except: file)
             return file
         } catch {
             Self.onLog?("[音频缓存] 下载失败 \(error.localizedDescription)")
@@ -159,6 +162,21 @@ final class AudioFileCache: @unchecked Sendable {
         let files = cachedFiles()
         for f in files { try? FileManager.default.removeItem(at: base.appendingPathComponent(f.fileName)) }
         return files.count
+    }
+
+    /// 【v1.7.0】缓存超限时删除最旧文件（保留 except），直到总量低于上限
+    private static func enforceLimitIfNeeded(except keep: URL) {
+        guard limitBytes > 0, let base = shared.cacheDirectoryURL else { return }
+        let files = shared.cachedFiles().filter { $0.fileName != keep.lastPathComponent }
+        var total = files.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        guard total > limitBytes else { return }
+        // cachedFiles 已按日期倒序（最新在前），从尾部（最旧）开始删
+        for f in files.reversed() {
+            if total <= limitBytes { break }
+            try? FileManager.default.removeItem(at: base.appendingPathComponent(f.fileName))
+            total -= f.sizeBytes
+            onLog?("[音频缓存] 超过上限，清理旧文件 \(f.fileName.prefix(10))")
+        }
     }
 
     // MARK: - 工具

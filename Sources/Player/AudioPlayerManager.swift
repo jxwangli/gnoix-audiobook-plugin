@@ -30,6 +30,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var sleepTimer: Timer?
+    private var sleepResumeMinutes: Int = 0        // 【v1.7.0】定时结束后接着播：记住原定时时长
+    private var sleepResumeEnabled: Bool = false   // 【v1.7.0】是否开启"定时结束后接着播"
     @Published public private(set) var currentItemID: String?
     /// 【v1.6.0】从 itemID（sourceID||bookUrl）解析出源 ID，供封面防盗链使用
     public var currentSourceID: String {
@@ -198,7 +200,21 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     // MARK: - 定时关闭
 
-    public func setSleepTimer(minutes: Int) {
+    /// 【v1.7.0】定时关闭；minutes=0 表示"本集播完暂停"；resume=开启定时结束后接着播
+    public func setSleepTimer(minutes: Int, resume: Bool = false) {
+        sleepTimer?.invalidate()
+        sleepResumeEnabled = resume
+        sleepResumeMinutes = minutes
+        if minutes <= 0 {
+            // 本集播完暂停：不启用倒计时，交由 handleEnded 处理
+            sleepTimerRemaining = nil
+            sleepTimer = nil
+            return
+        }
+        startSleepCountdown(minutes: minutes)
+    }
+
+    private func startSleepCountdown(minutes: Int) {
         sleepTimer?.invalidate()
         sleepTimerRemaining = minutes * 60
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -208,9 +224,17 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 remaining -= 1
                 if remaining <= 0 {
                     self.pause()
-                    self.sleepTimerRemaining = nil
                     self.sleepTimer?.invalidate()
                     self.sleepTimer = nil
+                    if self.sleepResumeEnabled && self.sleepResumeMinutes > 0 {
+                        // 官方"定时结束后接着播"：暂停后自动续播，并按原时长重新定时
+                        self.sleepTimerRemaining = nil
+                        self.player?.play()
+                        self.isPlaying = true
+                        self.startSleepCountdown(minutes: self.sleepResumeMinutes)
+                    } else {
+                        self.sleepTimerRemaining = nil
+                    }
                 } else {
                     self.sleepTimerRemaining = remaining
                 }
@@ -220,6 +244,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     public func cancelSleepTimer() {
         sleepTimer?.invalidate(); sleepTimer = nil; sleepTimerRemaining = nil
+        sleepResumeEnabled = false
     }
 
     private func handleEnded() {

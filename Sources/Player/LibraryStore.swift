@@ -176,4 +176,14 @@ public final class LibraryStore: ObservableObject {
         items.filter { !$0.lastPlayedEpisodeURL.isEmpty }
             .sorted { ($0.lastPlayedAt ?? $0.addedAt) > ($1.lastPlayedAt ?? $1.addedAt) }
     }
+
+    /// 【v1.7.0】删除全部播放记录（保留书架/书签/下载）
+    public func clearPlaybackRecords() {
+        for i in items.indices {
+            items[i].episodeProgress = [:]
+            items[i].lastPlayedEpisodeURL = ""
+            items[i].lastPlayedAt = nil
+        }
+        save()
+    }
 }

@@ -23,6 +23,8 @@ public final class AppSettingsStore: ObservableObject {
     @Published public var skipOutro: Int = 0               // 跳过片尾秒数
     @Published public var skipSilence: Bool = false        // 跳过静音
     @Published public var sleepMinutes: Int = 0            // 定时关闭（分钟，0=关闭）
+    @Published public var sleepResume: Bool = false        // 【v1.7.0】定时结束后接着播（暂停后自动续播）
+    @Published public var cacheLimitMB: Int = 0            // 【v1.7.0】缓存上限（MB，0=不限）
 
     // —— 搜索 ——
     @Published public var searchConcurrency: Int = 4       // 同时搜索的源数量
@@ -70,6 +72,8 @@ public final class AppSettingsStore: ObservableObject {
         skipOutro = num("outro")
         skipSilence = flag("silence")
         sleepMinutes = num("sleep")
+        sleepResume = flag("sleepResume")
+        cacheLimitMB = num("cacheLimit")
         searchConcurrency = num("concur"); if searchConcurrency <= 0 { searchConcurrency = 4 }
         searchTimeout = num("timeout"); if searchTimeout <= 0 { searchTimeout = 12 }
         accentHex = str("accent") ?? ""
@@ -87,6 +91,11 @@ public final class AppSettingsStore: ObservableObject {
     public func setSkipOutro(_ v: Int) { skipOutro = v; set(v, "outro") }
     public func setSkipSilence(_ v: Bool) { skipSilence = v; set(v, "silence") }
     public func setSleep(_ v: Int) { sleepMinutes = v; set(v, "sleep") }
+    public func setSleepResume(_ v: Bool) { sleepResume = v; set(v, "sleepResume") }
+    public func setCacheLimit(_ v: Int) {
+        cacheLimitMB = v; set(v, "cacheLimit")
+        AudioFileCache.limitBytes = v > 0 ? Int64(v) * 1024 * 1024 : 0
+    }
     public func setConcurrency(_ v: Int) { searchConcurrency = v; set(v, "concur") }
     public func setTimeout(_ v: Int) { searchTimeout = v; set(v, "timeout") }
     public func setAccent(_ hex: String) { accentHex = hex; set(hex, "accent") }
