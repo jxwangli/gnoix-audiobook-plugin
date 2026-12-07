@@ -209,17 +209,27 @@ public final class SstsJSEngine: @unchecked Sendable {
 
     func categoryMenus(_ source: SstsSource) -> [SstsCategoryMenu] {
         guard let v = invoke(source, method: "categoryMenus", args: []) else { return [] }
-        guard let arr = v.toArray() else { return [] }
-        return arr.compactMap { item in
-            guard let dict = item as? [AnyHashable: Any] else { return nil }
-            let title = dict["title"] as? String ?? ""
-            let rawTabs = dict["tabs"] as? [[AnyHashable: Any]] ?? []
-            let tabs = rawTabs.compactMap { t -> SstsCategoryTab? in
-                guard let tt = t["title"] as? String, let u = t["url"] as? String else { return nil }
-                return SstsCategoryTab(title: tt, url: u)
+        guard v.isArray, let count = v.toArray()?.count else { return [] }
+        var menus: [SstsCategoryMenu] = []
+        for i in 0..<count {
+            // 关键：toArray() 的元素仍是 JSValue，必须用 objectForKeyedSubscript 取字段。
+            // 之前写成 `item as? [AnyHashable: Any]` 会把所有元素过滤掉，导致发现页一直空。
+            guard let menu = v.objectAtIndexedSubscript(i), !menu.isNull, !menu.isUndefined else { continue }
+            let title = menu.objectForKeyedSubscript("title")?.toString() ?? ""
+            var tabs: [SstsCategoryTab] = []
+            if let tabsVal = menu.objectForKeyedSubscript("tabs"), tabsVal.isArray {
+                let tabCount = tabsVal.toArray()?.count ?? 0
+                for j in 0..<tabCount {
+                    guard let t = tabsVal.objectAtIndexedSubscript(j) else { continue }
+                    let tt = t.objectForKeyedSubscript("title")?.toString() ?? ""
+                    let u = t.objectForKeyedSubscript("url")?.toString() ?? ""
+                    guard !tt.isEmpty || !u.isEmpty else { continue }
+                    tabs.append(SstsCategoryTab(title: tt, url: u))
+                }
             }
-            return SstsCategoryMenu(title: title, tabs: tabs)
+            menus.append(SstsCategoryMenu(title: title, tabs: tabs))
         }
+        return menus
     }
 
     func categoryPage(_ source: SstsSource, url: String) -> SstsCategoryResult {
@@ -284,11 +294,17 @@ public final class SstsJSEngine: @unchecked Sendable {
     }
 
     private func parseHeaders(_ value: JSValue) -> [String: String]? {
-        guard !value.isNull, !value.isUndefined, let dict = value.toDictionary() else { return nil }
+        guard !value.isNull, !value.isUndefined, value.isObject else { return nil }
         var result: [String: String] = [:]
-        for (key, val) in dict {
-            guard let k = key as? String, let s = val as? String else { continue }
-            result[k] = s
+        // 用 Object.keys 枚举，逐值 toString，避免 toDictionary() 元素类型不确定导致 header 丢失
+        let ctx = self.context
+        guard let keysFn = ctx.evaluateScript("(function(o){return Object.keys(o);})"),
+              let keys = keysFn.call(withArguments: [value]) else { return nil }
+        let count = keys.toArray()?.count ?? 0
+        for i in 0..<count {
+            guard let k = keys.objectAtIndexedSubscript(i)?.toString(),
+                  let v = value.objectForKeyedSubscript(k) else { continue }
+            result[k] = v.toString() ?? ""
         }
         return result.isEmpty ? nil : result
     }
@@ -303,41 +319,51 @@ public final class SstsJSEngine: @unchecked Sendable {
     }
 
     private func parseBooks(_ value: JSValue?) -> [SstsBook] {
-        guard let value, value.isArray, let arr = value.toArray() else { return [] }
-        return arr.compactMap { item -> SstsBook? in
-            guard let d = item as? [AnyHashable: Any] else { return nil }
-            let url = d["bookUrl"] as? String ?? ""
-            guard !url.isEmpty else { return nil }
-            return SstsBook(
-                coverUrl: d["coverUrl"] as? String ?? "",
+        guard let value, value.isArray, let count = value.toArray()?.count else { return [] }
+        var books: [SstsBook] = []
+        for i in 0..<count {
+            // toArray() 元素仍是 JSValue，必须逐字段用 objectForKeyedSubscript 取。
+            guard let d = value.objectAtIndexedSubscript(i), !d.isNull, !d.isUndefined else { continue }
+            let url = d.objectForKeyedSubscript("bookUrl")?.toString() ?? ""
+            guard !url.isEmpty else { continue }
+            books.append(SstsBook(
+                coverUrl: d.objectForKeyedSubscript("coverUrl")?.toString() ?? "",
                 bookUrl: url,
-                title: d["title"] as? String ?? "",
-                author: d["author"] as? String ?? "",
-                artist: d["artist"] as? String ?? "",
-                intro: d["intro"] as? String ?? "",
-                status: d["status"] as? String ?? ""
-            )
+                title: d.objectForKeyedSubscript("title")?.toString() ?? "",
+                author: d.objectForKeyedSubscript("author")?.toString() ?? "",
+                artist: d.objectForKeyedSubscript("artist")?.toString() ?? "",
+                intro: d.objectForKeyedSubscript("intro")?.toString() ?? "",
+                status: d.objectForKeyedSubscript("status")?.toString() ?? ""
+            ))
         }
+        return books
     }
 
     private func parseEpisodes(_ value: JSValue?) -> [SstsEpisode] {
-        guard let value, value.isArray, let arr = value.toArray() else { return [] }
-        return arr.compactMap { item -> SstsEpisode? in
-            guard let d = item as? [AnyHashable: Any] else { return nil }
-            let url = d["url"] as? String ?? ""
-            guard !url.isEmpty else { return nil }
-            let startTime: Int64
-            if let n = d["startTime"] as? NSNumber { startTime = n.int64Value }
-            else if let s = d["startTime"] as? String { startTime = Int64(s) ?? 0 }
-            else { startTime = 0 }
-            return SstsEpisode(
-                title: d["title"] as? String ?? "",
+        guard let value, value.isArray, let count = value.toArray()?.count else { return [] }
+        var episodes: [SstsEpisode] = []
+        for i in 0..<count {
+            guard let d = value.objectAtIndexedSubscript(i), !d.isNull, !d.isUndefined else { continue }
+            let url = d.objectForKeyedSubscript("url")?.toString() ?? ""
+            guard !url.isEmpty else { continue }
+            var startTime: Int64 = 0
+            if let st = d.objectForKeyedSubscript("startTime"), !st.isUndefined, !st.isNull {
+                if st.isNumber { startTime = st.toInt64() }
+                else if let s = st.toString() { startTime = Int64(s) ?? 0 }
+            }
+            let isFreeVal = d.objectForKeyedSubscript("isFree")
+            let liveVal = d.objectForKeyedSubscript("live")
+            let isFree = isFreeVal?.isUndefined == false && isFreeVal?.isNull == false ? (isFreeVal?.toBool() ?? true) : true
+            let live = liveVal?.isUndefined == false && liveVal?.isNull == false ? (liveVal?.toBool() ?? false) : false
+            episodes.append(SstsEpisode(
+                title: d.objectForKeyedSubscript("title")?.toString() ?? "",
                 url: url,
-                isFree: d["isFree"] as? Bool ?? true,
-                live: d["live"] as? Bool ?? false,
-                broadcastDate: d["broadcastDate"] as? String ?? "",
+                isFree: isFree,
+                live: live,
+                broadcastDate: d.objectForKeyedSubscript("broadcastDate")?.toString() ?? "",
                 startTime: startTime
-            )
+            ))
         }
+        return episodes
     }
 }
