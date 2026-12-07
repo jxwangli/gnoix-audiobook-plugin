@@ -35,6 +35,14 @@ public final class SourceRegistry: ObservableObject {
     /// 之前日志只挂在插件页 onAppear 才装的本地 hook 上，发现页点源时的日志全部丢失。
     @Published public private(set) var logs: [String] = []
 
+    /// 搜索专用引擎池：每个源一个独立引擎（独立 JSContext + 独立 jsQueue）。
+    /// 根因修复：原来 40 个源共用一个引擎的 jsQueue，所有源的网络请求在这个串行队列上排队，
+    /// 每个源 desktop 403→mobile 回退要两次请求，全部搜完要十几分钟，导致界面一直"正在搜索"，
+    /// 且播放的 audio() 也排在这个队尾，拿不到地址→0:00。独立引擎让各源真正并发。
+    private var searchEngines: [String: SstsJSEngine] = [:]
+    /// 每个源所属插件的脚本（懒创建搜索引擎时用）
+    private var scriptsBySourceID: [String: [(String, String)]] = [:]
+
     public func appendLog(_ line: String) {
         logs.append(line)
         if logs.count > 300 { logs.removeFirst() }
@@ -98,6 +106,9 @@ public final class SourceRegistry: ObservableObject {
         guard let dataDirectory, let cacheDirectory, let pluginsDirectory,
               let preferences, let logger else { return }
         var newEngines: [SstsJSEngine] = []
+        // 插件变化后，旧的搜索引擎里注册的是旧源，必须整体丢弃重建。
+        searchEngines.removeAll()
+        scriptsBySourceID.removeAll()
         for plugin in installed {
             let zipURL = pluginsDirectory.appendingPathComponent(plugin.fileName)
             guard let pkg = try? SstsPluginLoader.load(from: zipURL, logger: logger) else { continue }
@@ -110,8 +121,29 @@ public final class SourceRegistry: ObservableObject {
             }
             engine.loadScripts(pkg.scripts)
             newEngines.append(engine)
+            // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
+            for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
         }
         self.engines = newEngines
+    }
+
+    /// 为单个源创建（或复用）一个独立搜索引擎。
+    /// 每个引擎有独立 JSContext + 独立 jsQueue，网络请求互不阻塞，实现真正并发搜索。
+    private func makeSearchEngine(for sourceID: String) -> (SstsJSEngine, SstsSource)? {
+        guard let dataDirectory, let cacheDirectory, let preferences, let logger,
+              let scripts = scriptsBySourceID[sourceID] else { return nil }
+        let eng: SstsJSEngine
+        if let cached = searchEngines[sourceID] {
+            eng = cached
+        } else {
+            eng = SstsJSEngine(moduleID: "audiobook", dataDirectory: dataDirectory,
+                               cacheDirectory: cacheDirectory,
+                               preferences: preferences, logger: logger)
+            eng.loadScripts(scripts)
+            searchEngines[sourceID] = eng
+        }
+        guard let src = eng.sources.first(where: { $0.id == sourceID }) else { return nil }
+        return (eng, src)
     }
 
     // MARK: - 安装 / 卸载
@@ -183,20 +215,33 @@ public final class SourceRegistry: ObservableObject {
     /// 40 个源串行共用一个 JSContext，全部跑完可能要几分钟，界面一直"正在搜索…"。
     /// 改为 for-await 逐个交付：每完成一个源就立即回调 onResult，UI 首个结果即可显示。
     public func aggregateSearch(keywords: String, page: Int = 1,
-                                onResult: (@MainActor (SstsSource, SstsSearchResult) -> Void)? = nil) async {
+                                onResult: (@MainActor (SstsSource, SstsSearchResult) -> Void)? = nil,
+                                onFinish: (@MainActor () -> Void)? = nil) async {
         let sources = searchableSources
-        guard !sources.isEmpty else { return }
-        await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
-            for source in sources {
-                group.addTask {
-                    let result = source.engine.search(source, keywords: keywords, page: page)
-                    return result.books.isEmpty ? nil : (source, result)
-                }
-            }
-            for await item in group {
-                guard let item else { continue }
-                onResult?(item.0, item.1)
+        guard !sources.isEmpty else { await MainActor.run { onFinish?() }; return }
+
+        // 关键：先在主线程为每个源备好独立引擎与对应的源对象。
+        // 每个引擎有独立 jsQueue，于是 40 个源的网络请求真正并发，不再排队十几分钟。
+        var prepared: [(display: SstsSource, engine: SstsJSEngine, src: SstsSource)] = []
+        for display in sources {
+            if let (eng, src) = makeSearchEngine(for: display.id) {
+                prepared.append((display, eng, src))
             }
         }
+
+        await withTaskGroup(of: (SstsSource, SstsSearchResult)?.self) { group in
+            for item in prepared {
+                group.addTask {
+                    let result = item.engine.search(item.src, keywords: keywords, page: page)
+                    return result.books.isEmpty ? nil : (item.display, result)
+                }
+            }
+            for await result in group {
+                guard let result else { continue }
+                // onResult 是 @MainActor 闭包，aggregateSearch 本身也运行在 MainActor，直接调用即可。
+                onResult?(result.0, result.1)
+            }
+        }
+        onFinish?()
     }
 }

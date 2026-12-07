@@ -1,6 +1,7 @@
 import Foundation
 import WebKit
 import JavaScriptCore
+import UIKit
 
 /// WKWebView 驱动的 render / sniff。
 ///
@@ -39,6 +40,9 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         if let webView { return webView }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        // 关键：音量/自动播放策略放宽，保证音频脚本能正常注入 src。
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         let cc = WKUserContentController()
         cc.add(self, name: handlerName)
 
@@ -86,9 +90,24 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         cc.addUserScript(WKUserScript(source: autoplay, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
 
         config.userContentController = cc
-        let web = WKWebView(frame: .zero, configuration: config)
+        // 关键修复：iOS 上 frame=.zero 且完全离屏的 WKWebView 会被系统节流——
+        // JS 定时器/异步 XHR（站点用 n2.js 异步请求音频地址）被暂停，导致 render 永远拿不到
+        // <audio id="jp_audio_0" src>，audio() 回退章节页 → 0:00。
+        // 给一个真实尺寸、alpha 极低(仍渲染)、挂到 keyWindow 底层的 web，确保 JS 正常执行，
+        // 同时用户看不到（alpha 0.01 + 置于最底 + 禁止交互）。
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), configuration: config)
         web.navigationDelegate = self
-        web.isHidden = true
+        web.alpha = 0.01
+        web.isUserInteractionEnabled = false
+        if let window = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) {
+            web.frame = CGRect(x: 0, y: 0, width: 1, height: 1) // 挂窗后缩到极小，减少视觉影响
+            window.insertSubview(web, at: 0)
+        } else {
+            web.isHidden = true // 兜底：拿不到 window 时隐藏
+        }
         webView = web
         return web
     }

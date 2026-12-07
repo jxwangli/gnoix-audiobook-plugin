@@ -453,12 +453,14 @@ public final class SSTSHostBridge: NSObject, @unchecked Sendable {
         { [weak self] url, opts in
             guard let self, let ctx = self.context else { return JSValue(nullIn: JSContext()) }
             let desktop = opts?.objectForKeyedSubscript("desktop")?.toBool() ?? false
-            let ms = opts?.objectForKeyedSubscript("timeout")?.toInt32() ?? 25000
+            // 默认超时从 25s 降到 12s：站点音频脚本通常几秒内完成，25s 只会让失败时干等太久。
+            let ms = opts?.objectForKeyedSubscript("timeout")?.toInt32() ?? 12000
             let script = opts?.objectForKeyedSubscript("script")?.toString()
             let parse = opts?.objectForKeyedSubscript("parse")
             let out = WebViewSniffer.shared.render(url: url, desktop: desktop,
                                                    scriptJS: script, parse: parse,
                                                    timeout: Double(ms) / 1000.0)
+            self.onLog?("[渲染] \(out.isEmpty ? "空" : String(out.prefix(90)))")
             return out.isEmpty ? JSValue(nullIn: ctx) : JSValue(object: out, in: ctx)
         }
     }

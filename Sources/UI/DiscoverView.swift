@@ -47,18 +47,33 @@ struct DiscoverView: View {
         searching = true
         searchPerformed = true
         searchResults = []
+
+        // 硬超时兜底：即使某个源极端卡住（网络不可达），12 秒后也必须结束转圈，
+        // 让用户至少能看到已经搜到的结果，而不是永远"正在搜索多个源…"。
+        let token = SearchToken()
+        currentSearchToken = token
         Task { @MainActor in
-            // 增量回调：每个源一出结果就立刻显示，不再等全部 40 个源（有的会卡 25 秒）。
-            // 首个结果到达即把 searching 置 false，用户马上能看到数据；后台继续补充其它源。
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard self.currentSearchToken === token, self.searching else { return }
+            self.searching = false
+        }
+
+        Task { @MainActor in
             await registry.aggregateSearch(keywords: kw) { source, result in
                 if !self.searchResults.contains(where: { $0.source.id == source.id }) {
                     self.searchResults.append((source, result))
                 }
+                // 首个结果到达就结束转圈，用户立即看到数据；其余源在后台继续补充。
+                self.searching = false
+            } onFinish: {
                 self.searching = false
             }
-            self.searching = false
         }
     }
+
+    /// 用于取消上一次搜索的超时保护（值类型占位，靠引用身份判断是否为当前搜索）。
+    private final class SearchToken {}
+    @State private var currentSearchToken: SearchToken? = nil
 }
 
 struct SearchResultsView: View {

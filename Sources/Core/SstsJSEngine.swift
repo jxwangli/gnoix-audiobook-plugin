@@ -320,6 +320,7 @@ public final class SstsJSEngine: @unchecked Sendable {
         }
         if v.isObject {
             let url = SstsJSEngine.safeStr(v.objectForKeyedSubscript("url"))
+            self.bridge.onLog?("[音频] \(source.name)(对象): \(url.isEmpty ? "空地址" : String(url.prefix(80)))")
             var headersDict: [String: String]? = nil
             if let headersValue = v.objectForKeyedSubscript("headers") {
                 headersDict = parseHeaders(headersValue)
@@ -329,6 +330,8 @@ public final class SstsJSEngine: @unchecked Sendable {
             }
             return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url, headers: headersDict)
         }
+        // 非字符串非对象（null/undefined/bool）：audio() 解析失败，必须留日志便于定位。
+        self.bridge.onLog?("[音频] \(source.name): audio() 返回异常类型(\(v.isNull ? "null" : "其他"))，回退章节页")
         return SstsAudioInfo(url: episodeUrl, headers: nil)
     }
 
