@@ -44,12 +44,15 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         }
         stop()
 
-        guard let audioURL = URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? url) else {
+        // 【v1.2.0】改走本地代理：AVPlayer 播 http://127.0.0.1 地址，
+        // 由 AudioProxy 用公开 API 附加上 Referer/UA 转发到真实音频站。
+        // 旧的 AVURLAssetHTTPHeaderFieldsKey 是私有 API，真机被忽略导致防盗链站点 400/无声。
+        let ext = (url as NSString).pathExtension.lowercased()
+        let playURLString = AudioProxy.shared.register(url: url, headers: headers, ext: ext.isEmpty ? ".m4a" : "." + ext)
+        guard let audioURL = URL(string: playURLString) else {
             currentTitle = "音频地址无效"; return
         }
-        var options: [String: Any] = [:]
-        if let headers, !headers.isEmpty { options["AVURLAssetHTTPHeaderFieldsKey"] = headers }
-        let asset = AVURLAsset(url: audioURL, options: options)
+        let asset = AVURLAsset(url: audioURL)
         let item = AVPlayerItem(asset: asset)
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.rate = rate

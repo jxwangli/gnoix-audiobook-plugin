@@ -308,7 +308,45 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
         return nil
     }
 
+    // 【v1.2.0】同集去重 + 短时缓存：日志显示同一集 audioInfo 被并发调用 20+ 次，
+    // 大量请求因并发打爆连接返回 HTTP 0。这里缓存成功结果（5 分钟）并对并发去重。
+    private static let audioCacheLock = NSLock()
+    private static var audioCache: [String: (url: String, time: Date)] = [:]
+    private static var audioInFlight: [String: Bool] = [:]
+    private static let cacheTTL: TimeInterval = 300
+
     public static func httpAudioFast(url: String, log: ((String) -> Void)? = nil) -> String? {
+        // 1. 命中缓存直接返回
+        audioCacheLock.lock()
+        if let hit = audioCache[url], Date().timeIntervalSince(hit.time) < cacheTTL {
+            audioCacheLock.unlock()
+            log?("[直取] 命中缓存 \(String(hit.url.prefix(80)))")
+            return hit.url
+        }
+        // 2. 同一 URL 正在请求中：不再重复发起，返回 nil 让调用方等待/走缓存
+        if audioInFlight[url] == true {
+            audioCacheLock.unlock()
+            log?("[直取] 同集请求进行中，跳过重复")
+            return nil
+        }
+        audioInFlight[url] = true
+        audioCacheLock.unlock()
+
+        let result = httpAudioFastUncached(url: url, log: log)
+
+        audioCacheLock.lock()
+        audioInFlight[url] = nil
+        if let result { audioCache[url] = (result, Date()) }
+        // 缓存体量控制
+        if audioCache.count > 40 {
+            let sorted = audioCache.sorted { $0.value.time < $1.value.time }
+            for item in sorted.prefix(sorted.count - 40) { audioCache.removeValue(forKey: item.key) }
+        }
+        audioCacheLock.unlock()
+        return result
+    }
+
+    private static func httpAudioFastUncached(url: String, log: ((String) -> Void)? = nil) -> String? {
         func L(_ s: String) { log?("[直取] \(s)") }
         guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme.hasPrefix("http"),
               let host = u.host else { L("URL解析失败 \(url)"); return nil }
