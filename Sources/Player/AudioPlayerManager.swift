@@ -4,12 +4,15 @@ import Combine
 import SwiftUI
 
 /// 音频播放器：对齐 ssts 的后台播放、断点续播、倍速、定时关闭、跳过静音。
+/// 【v1.3.0】播放层重写：音频先用 AudioFileCache 下载到本地文件，再用 AVPlayer 播 file:// 地址。
+/// 彻底摆脱 AVPlayer 无法公开传 header / 本地代理不支持 Range 的两难（对齐官方 5.8.1 RangelessLoader）。
 @MainActor
 public final class AudioPlayerManager: NSObject, ObservableObject {
 
     public static let shared = AudioPlayerManager()
 
     @Published public private(set) var isPlaying = false
+    @Published public private(set) var isBuffering = false
     @Published public var currentTitle = ""
     @Published public var currentURL = ""
     @Published public var duration: TimeInterval = 0
@@ -19,17 +22,23 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     @Published public var headers: [String: String]? = nil
     @Published public private(set) var sleepTimerRemaining: Int? = nil
 
+    /// 当前正在播放的分集页 URL（供 UI 判断"正在播放"）
+    @Published public private(set) var currentEpisodeURL: String?
+
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var sleepTimer: Timer?
     private var currentItemID: String?
-    private var currentEpisodeURL: String?
     private var progressStore: (() -> Void)?
     private var statusObserver: NSKeyValueObservation?
+    private var playGeneration = 0   // 防止快速切换剧集时的下载竞态
 
     private var dataDirectory: URL?
 
-    public func configure(dataDirectory: URL) { self.dataDirectory = dataDirectory }
+    public func configure(dataDirectory: URL) {
+        self.dataDirectory = dataDirectory
+        AudioFileCache.shared.configure(dataDirectory: dataDirectory)
+    }
 
     // MARK: - 播放控制
 
@@ -37,28 +46,47 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                      itemID: String? = nil, episodeURL: String? = nil,
                      resumeAt: TimeInterval = 0) {
         // 同一集续播不重载
-        if url == currentURL, let player, resumeAt == 0 {
+        if url == currentURL, let player, resumeAt == 0, !isBuffering {
             player.play()
             isPlaying = true
             return
         }
-        stop()
+        stop()   // stop() 内已递增 playGeneration，使在途下载失效
+        let gen = playGeneration
 
-        // 【v1.2.0】改走本地代理：AVPlayer 播 http://127.0.0.1 地址，
-        // 由 AudioProxy 用公开 API 附加上 Referer/UA 转发到真实音频站。
-        // 旧的 AVURLAssetHTTPHeaderFieldsKey 是私有 API，真机被忽略导致防盗链站点 400/无声。
+        self.currentURL = url
+        self.currentTitle = "缓冲中… \(title)"
+        self.headers = headers
+        self.currentItemID = itemID
+        self.currentEpisodeURL = episodeURL ?? url
+        self.isBuffering = true
+
         let ext = (url as NSString).pathExtension.lowercased()
-        let playURLString = AudioProxy.shared.register(url: url, headers: headers, ext: ext.isEmpty ? ".m4a" : "." + ext)
-        guard let audioURL = URL(string: playURLString) else {
-            currentTitle = "音频地址无效"; return
+        Task { [weak self] in
+            guard let self else { return }
+            let local = await AudioFileCache.shared.ensureLocalFile(
+                url: url, headers: headers, ext: ext.isEmpty ? ".m4a" : "." + ext)
+            await MainActor.run {
+                guard gen == self.playGeneration else { return }   // 已被新的一集取代
+                self.isBuffering = false
+                guard let local else {
+                    self.currentTitle = "音频加载失败：\(title)"
+                    AudioFileCache.onLog?("[播放] 音频下载失败 \(title)")
+                    return
+                }
+                self.startLocalPlayback(localURL: local, title: title, resumeAt: resumeAt)
+            }
         }
-        let asset = AVURLAsset(url: audioURL)
+    }
+
+    /// 用本地文件创建播放器（无需任何请求头，AVPlayer 直接读 file://）
+    private func startLocalPlayback(localURL: URL, title: String, resumeAt: TimeInterval) {
+        let asset = AVURLAsset(url: localURL)
         let item = AVPlayerItem(asset: asset)
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.rate = rate
         newPlayer.volume = volume
 
-        // 后台播放
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
 
@@ -71,6 +99,11 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                     newPlayer.play()
                     self.isPlaying = true
                 }
+            } else if item.status == .failed {
+                Task { @MainActor in
+                    self.currentTitle = "播放失败：\(title)"
+                    AudioFileCache.onLog?("[播放] AVPlayerItem失败 \(item.error?.localizedDescription ?? "")")
+                }
             }
         }
 
@@ -82,17 +115,12 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
         }
 
-        // 播放结束通知
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.handleEnded() }
         }
 
         self.player = newPlayer
-        self.currentURL = url
         self.currentTitle = title
-        self.headers = headers
-        self.currentItemID = itemID
-        self.currentEpisodeURL = episodeURL ?? url
         self.isPlaying = true
     }
 
@@ -105,6 +133,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     public func pause() { player?.pause(); isPlaying = false }
 
     public func stop() {
+        playGeneration += 1
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         self.timeObserver = nil
         statusObserver?.invalidate()
@@ -112,6 +141,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         player?.pause()
         player = nil
         isPlaying = false
+        isBuffering = false
         currentTime = 0
         duration = 0
     }

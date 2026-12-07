@@ -33,9 +33,9 @@ public final class AudioBookModule: GnoixModule {
                                                 preferences: context.preferences, logger: context.logger)
         LibraryStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         AudioPlayerManager.shared.configure(dataDirectory: context.storage.dataDirectory)
-        // 注入本地音频代理日志：宿主日志 + 插件调试页日志双通道，便于真机验证代理是否工作
-        AudioProxy.onLog = { [weak self] line in
-            context.logger.log(line, level: .info, tag: "音频代理")
+        // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
+        AudioFileCache.onLog = { line in
+            context.logger.log(line, level: .info, tag: "音频缓存")
             SourceRegistry.shared.appendLog(line)
         }
         return AnyView(AudioBookRootView(context: context))

@@ -14,6 +14,12 @@ struct PlayerView: View {
 
                 Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
                     .font(.title3.bold()).multilineTextAlignment(.center)
+                if player.isBuffering {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在下载音频…").font(.caption).foregroundColor(.secondary)
+                    }
+                }
 
                 // 进度条
                 VStack(spacing: 6) {
