@@ -118,9 +118,20 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     /// 同步加载页面（超时返回 false）
     private func load(_ url: String, desktop: Bool, timeout: TimeInterval) -> Bool {
         let web = ensureWebView()
-        guard let u = URL(string: url) else { return false }
-        // 桌面 UA：WKWebView 默认移动版 UA。需要桌面版的少数源可在自定义 script 里处理，
-        // 或通过 WKWebViewConfiguration.applicationNameForUserAgent 全局设置（见 README 已知限制）。
+        // guoguo 系列站（念音网/有听网/乐听吧…）的播放页有一段跳转脚本：
+        // 检测到手机 UA 就 window.location 跳到 m.ting15.com，那里没有桌面版 jPlayer，
+        // 导致 audio() 的 parse 找不到 #jp_audio_0，播放地址为空→0:00。
+        // 这些站的跳转条件是 `if (!urlhash.match("fromapp"))`，给 URL 追加 #fromapp 即可阻止跳转，
+        // 让 WebView 停留在本页执行音频脚本。对其他源该片段无副作用。
+        var effectiveURL = url
+        if !effectiveURL.contains("#") {
+            effectiveURL += "#fromapp"
+        } else if !effectiveURL.contains("fromapp") {
+            effectiveURL += "&fromapp"
+        }
+        guard let u = URL(string: effectiveURL) else { return false }
+        // 桌面 UA：WKWebView 默认移动版 UA。多数站对桌面 UA 返回 403，此处统一用移动 UA 访问，
+        // 配合 #fromapp 阻止跳转，反而能拿到完整播放页。真需要桌面版的极少源由 sniff 兜底。
         _ = desktop
         candidatesLock.lock(); candidates.removeAll(); candidatesLock.unlock()
         drain(navSema)
@@ -159,15 +170,21 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
                 let text = (value as? String) ?? ""
                 if let parse, !parse.isUndefined && !parse.isNull {
                     if let out = parse.call(withArguments: [text]), !out.isUndefined && !out.isNull {
-                        if let s = out.toString(), !s.isEmpty { return s }
+                        if let s = out.toString(), !s.isEmpty && s != "undefined" && s != "null" { return s }
                     }
                 } else if !text.isEmpty {
                     return text
                 }
             }
+            // 兜底：parse 还没拿到（如站点改版后 #jp_audio_0 不再存在），
+            // 从 WebView 捕获的网络请求里找音频地址（hook 已记录所有 XHR/fetch/媒体 src）。
+            candidatesLock.lock(); let snapshot = candidates; candidatesLock.unlock()
+            if let media = snapshot.first(where: { Self.looksLikeMedia($0) }) { return media }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        return ""
+        // 超时后最后再试一次候选
+        candidatesLock.lock(); let final = candidates; candidatesLock.unlock()
+        return final.first(where: { Self.looksLikeMedia($0) }) ?? ""
     }
 
     // MARK: - sniff：捕获页面网络请求，validate 判定哪个是音频

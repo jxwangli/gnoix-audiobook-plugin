@@ -227,11 +227,14 @@ public final class SstsJSEngine: @unchecked Sendable {
     }
 
     func search(_ source: SstsSource, keywords: String, page: Int) -> SstsSearchResult {
-        guard let v = invoke(source, method: "search", args: [keywords, page]) else { return SstsSearchResult() }
-        return SstsSearchResult(
-            books: parseBooks(v.objectForKeyedSubscript("books")),
-            totalPage: Int(v.objectForKeyedSubscript("totalPage")?.toInt32() ?? Int32(page))
-        )
+        guard let v = invoke(source, method: "search", args: [keywords, page]) else {
+            self.bridge.onLog?("[搜索] \(source.name): 无返回")
+            return SstsSearchResult()
+        }
+        let books = parseBooks(v.objectForKeyedSubscript("books"))
+        let total = Int(v.objectForKeyedSubscript("totalPage")?.toInt32() ?? Int32(page))
+        self.bridge.onLog?("[搜索] \(source.name): \(books.count) 本")
+        return SstsSearchResult(books: books, totalPage: total)
     }
 
     func categoryMenus(_ source: SstsSource) -> [SstsCategoryMenu] {
@@ -306,10 +309,12 @@ public final class SstsJSEngine: @unchecked Sendable {
             return SstsAudioInfo(url: episodeUrl, headers: audioHeaders(source, audioUrl: episodeUrl))
         }
         guard let v = invoke(source, method: "audio", args: [episodeUrl]) else {
+            self.bridge.onLog?("[音频] \(source.name): audio() 无返回，回退章节地址")
             return SstsAudioInfo(url: episodeUrl, headers: nil)
         }
         if v.isString {
             let url = SstsJSEngine.safeStr(v)
+            self.bridge.onLog?("[音频] \(source.name): \(url.isEmpty ? "空地址→回退章节页" : String(url.prefix(80)))")
             return SstsAudioInfo(url: url.isEmpty ? episodeUrl : url,
                                  headers: audioHeaders(source, audioUrl: url))
         }
