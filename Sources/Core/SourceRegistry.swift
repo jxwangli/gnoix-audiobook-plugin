@@ -120,7 +120,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.4.0 · 对齐5.8.1(播放封面兜底搜索/选集分段标签+已听完+听至进度/详情页更多菜单:更换封面·刷新章节·搜索其它源·书签·下载全部·按区间下载)")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.5.0 · 对齐5.8.1(搜索页大标题+按源白色卡片分组+需验证条; 播放封面兜底/选集分段+听至进度/详情页更多菜单)")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
