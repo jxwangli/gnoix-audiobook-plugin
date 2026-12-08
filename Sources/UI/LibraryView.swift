@@ -62,6 +62,10 @@ struct LibraryView: View {
                 BookDetailView(item: item)
             }
         }
+        // 【v1.4.0】详情页「书签」：切到书签二级 tab
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
+            tab = .bookmarks
+        }
     }
 
     private func refreshProgress() {
