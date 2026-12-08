@@ -252,8 +252,8 @@ struct LibraryRow: View {
     /// 兜底取「最后一个」有进度的集。修复「播到第360集，书架仍显示第1集」——
     /// 旧逻辑用 firstIndex 永远命中第1集（第一次播放留下的进度），导致进度条不动。
     private var resumeIndex: Int? {
-        if let last = item.lastPlayedEpisodeURL, !last.isEmpty,
-           let idx = item.episodes.firstIndex(where: { $0.url == last }) {
+        let last = item.lastPlayedEpisodeURL
+        if !last.isEmpty, let idx = item.episodes.firstIndex(where: { $0.url == last }) {
             return idx
         }
         return item.episodes.lastIndex { (item.episodeProgress[$0.url] ?? 0) > 0 }
