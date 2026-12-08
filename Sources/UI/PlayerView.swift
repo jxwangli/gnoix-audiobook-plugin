@@ -403,20 +403,52 @@ struct BookmarkSheet: View {
     }
 }
 
-// MARK: - 选集面板（对齐 5.8.1 EpisodeListSheet）
-/// 从当前播放条目的书架记录读取分集列表，点击切换分集，支持正倒序。
+// MARK: - 选集面板（对齐 5.8.1 EpisodeListSheet / 章节页）
+/// 从当前播放条目的书架记录读取分集列表：状态行 + 分段标签(全部/1-50/51-100)
+/// + 每集「已听完/听至 X分X秒·NN%」+ 当前播放高亮 + 播放中动画 + 下载图标。
 struct EpisodeListSheet: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var registry: SourceRegistry
     @Environment(\.dismiss) private var dismiss
     @State private var reversed = false
+    @State private var showSearch = false
+    @State private var chapterFilter = ""
+    @State private var downloaded: Set<String> = []
+    @State private var selectedSegment = 0
 
     private var item: LibraryItem? { library.items.first { $0.id == player.currentItemID } }
 
-    private var ordered: [SstsEpisode] {
+    /// 官方分段标签：全部 / 1-50 / 51-100 …
+    private var segments: [(label: String, range: ClosedRange<Int>?)] {
+        guard let eps = item?.episodes, !eps.isEmpty else { return [] }
+        var arr: [(String, ClosedRange<Int>?)] = [("全部", nil)]
+        var start = 0
+        while start < eps.count {
+            let end = min(start + 50, eps.count) - 1
+            arr.append(("\(start + 1)-\(end + 1)", start...end))
+            start = end + 1
+        }
+        return arr
+    }
+
+    private struct EpisodePair: Identifiable {
+        let idx: Int
+        let ep: SstsEpisode
+        var id: String { ep.id }
+    }
+
+    private var filteredEpisodes: [EpisodePair] {
         guard let eps = item?.episodes else { return [] }
-        return reversed ? eps.reversed() : eps
+        let kw = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pairs = eps.enumerated().filter { _, ep in
+            kw.isEmpty || ep.title.localizedCaseInsensitiveContains(kw)
+        }
+        if selectedSegment > 0, selectedSegment < segments.count, let range = segments[selectedSegment].range {
+            pairs = pairs.filter { range.contains($0.offset) }
+        }
+        let mapped = pairs.map { EpisodePair(idx: $0.offset + 1, ep: $0.element) }
+        return reversed ? Array(mapped.reversed()) : mapped
     }
 
     var body: some View {
@@ -424,27 +456,54 @@ struct EpisodeListSheet: View {
             Group {
                 if let item {
                     List {
+                        // 状态行（对齐官方「状态：已完结 · N 集」）
                         Section {
-                            Button { reversed.toggle() } label: {
-                                Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
-                            }
-                        }
-                        Section("共 \(item.episodes.count) 集") {
-                            ForEach(Array(ordered.enumerated()), id: \.element.id) { idx, ep in
-                                Button {
-                                    Task { await play(ep, item: item); dismiss() }
-                                } label: {
-                                    HStack {
-                                        Image(systemName: player.currentEpisodeURL == ep.url
-                                              ? "play.circle.fill" : "play.circle")
-                                            .foregroundColor(player.currentEpisodeURL == ep.url ? .orange : .secondary)
-                                        Text("\(idx + 1). \(ep.title)").font(.subheadline).lineLimit(1)
-                                        Spacer()
-                                        let p = item.episodeProgress[ep.url] ?? 0
-                                        if p > 0 { Text("已听 \(Int(p))s").font(.caption2).foregroundColor(.secondary) }
-                                    }
+                            HStack {
+                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary)
+                                Text("状态：\(item.statusText) · \(item.episodes.count) 集")
+                                    .font(.subheadline)
+                                Spacer()
+                                Button { reversed.toggle() } label: {
+                                    Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
+                                        .font(.caption)
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            Button { showSearch.toggle() } label: {
+                                Label(showSearch ? "收起搜索" : "搜索章节", systemImage: "magnifyingglass")
+                                    .font(.subheadline)
+                            }
+                            if showSearch {
+                                TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
+                            }
+                        }
+
+                        // 分段标签（官方胶囊，横向滚动）
+                        if segments.count > 1 {
+                            Section {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(segments.indices, id: \.self) { i in
+                                            Button {
+                                                selectedSegment = i
+                                            } label: {
+                                                Text(segments[i].label).font(.caption)
+                                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                                    .background(selectedSegment == i ? Color.orange : Color(.secondarySystemBackground))
+                                                    .foregroundColor(selectedSegment == i ? .white : .primary)
+                                                    .cornerRadius(14)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 章节列表
+                        Section("共 \(item.episodes.count) 集") {
+                            ForEach(filteredEpisodes) { pair in
+                                episodeRow(pair.ep, index: pair.idx, item: item)
                             }
                         }
                     }
@@ -464,6 +523,73 @@ struct EpisodeListSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// 单集行：当前播放高亮 + 播放中动画 + 已听完/听至进度 + 下载图标（对齐 5.8.1）
+    @ViewBuilder
+    private func episodeRow(_ ep: SstsEpisode, index: Int, item: LibraryItem) -> some View {
+        let isCurrent = player.currentEpisodeURL == ep.url
+        let progress = item.episodeProgress[ep.url] ?? 0
+        let isFinished = item.isFinished || (isCurrent && player.duration > 0 && player.currentTime >= player.duration * 0.98)
+        HStack(spacing: 10) {
+            Button {
+                Task { await play(ep, item: item); dismiss() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isCurrent && player.isPlaying {
+                        HStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Capsule().fill(Color.orange).frame(width: 2, height: 10)
+                            }
+                        }
+                        .frame(width: 16)
+                    } else {
+                        Image(systemName: isCurrent ? "play.circle.fill" : "play.circle")
+                            .foregroundColor(isCurrent ? .orange : .secondary)
+                            .frame(width: 16)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(index). \(ep.title)")
+                            .font(.subheadline)
+                            .foregroundColor(isCurrent ? .orange : .primary)
+                            .lineLimit(1)
+                        if isCurrent && player.duration > 0 && player.currentTime > 0 {
+                            Text("听至 \(fmtClock(player.currentTime)) · \(Int(player.currentTime / player.duration * 100))%")
+                                .font(.caption2).foregroundColor(.orange)
+                        } else if isFinished && progress > 0 {
+                            Text("已听完").font(.caption2).foregroundColor(.green)
+                        } else if progress > 0 {
+                            Text("已听 \(fmtClock(progress))").font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            if !downloaded.contains(ep.url) {
+                Button { Task { await download(ep, item: item) } } label: {
+                    Image(systemName: "arrow.down.circle").foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "arrow.down.circle.fill").foregroundColor(.green)
+            }
+        }
+        .padding(.vertical, 2)
+        .listRowBackground(isCurrent ? Color.orange.opacity(0.10) : nil)
+    }
+
+    private func fmtClock(_ t: TimeInterval) -> String {
+        guard t.isFinite && t >= 0 else { return "0分0秒" }
+        return "\(Int(t) / 60)分\(Int(t) % 60)秒"
+    }
+
+    private func download(_ ep: SstsEpisode, item: LibraryItem) async {
+        guard let source = registry.source(byID: item.sourceID) else { return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        guard !info.url.isEmpty else { return }
+        let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+        if local != nil { await MainActor.run { downloaded.insert(ep.url) } }
     }
 
     private func play(_ ep: SstsEpisode, item: LibraryItem) async {
