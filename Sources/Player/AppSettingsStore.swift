@@ -34,6 +34,7 @@ public final class AppSettingsStore: ObservableObject {
     // —— 外观 ——
     @Published public var accentHex: String = ""           // 空=跟随宿主主题
     @Published public var colorScheme: Int = 0             // 0=跟随系统 1=浅色 2=深色
+    @Published public var playerSkin: Int = 0              // 【v1.1.7】播放页皮肤 0=封面光晕 1=深空 2=暖阳 3=墨绿
 
     private init() {}
 
@@ -78,6 +79,7 @@ public final class AppSettingsStore: ObservableObject {
         searchTimeout = num("timeout"); if searchTimeout <= 0 { searchTimeout = 12 }
         accentHex = str("accent") ?? ""
         colorScheme = num("scheme")
+        playerSkin = num("skin")
         if let raw = str("history"), !raw.isEmpty { searchHistory = raw.components(separatedBy: "\u{1F}").filter { !$0.isEmpty } }
     }
 
@@ -100,6 +102,7 @@ public final class AppSettingsStore: ObservableObject {
     public func setTimeout(_ v: Int) { searchTimeout = v; set(v, "timeout") }
     public func setAccent(_ hex: String) { accentHex = hex; set(hex, "accent") }
     public func setColorScheme(_ v: Int) { colorScheme = v; set(v, "scheme") }
+    public func setPlayerSkin(_ v: Int) { playerSkin = v; set(v, "skin") }
 
     public func addHistory(_ keyword: String) {
         let k = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
