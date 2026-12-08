@@ -149,13 +149,13 @@ jobs:
           PKG=AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin
           VER=$(python3 -c "import json;print(json.load(open('AudioBookPlugin/manifest.json'))['version'])")
           echo "同步 v$VER 到 dist 分支"
-          B64=$(base64 -i "$PKG" | tr -d '\n')
+          B64=$(base64 < "$PKG" | tr -d '\n')
           API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
           AUTH="Authorization: token $GH_TOKEN_FOR_DIST"
           ACC="Accept: application/vnd.github+json"
           # 确保 dist 分支存在（基于当前 ref 建一个孤立提交）
           if ! curl -s -H "$AUTH" -H "$ACC" "$API/git/ref/heads/dist" | grep -q '"ref"'; then
-            BASE_SHA=$(git rev-parse HEAD)
+            BASE_SHA="$GITHUB_SHA"
             BASE_TREE=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/commits/$BASE_SHA" | python3 -c "import sys,json;print(json.load(sys.stdin)['tree']['sha'])")
             EMPTY_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
               -d "{\"message\":\"init dist branch\",\"tree\":\"$BASE_TREE\",\"parents\":[\"$BASE_SHA\"]}" \
