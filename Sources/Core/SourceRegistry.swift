@@ -188,7 +188,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.9 · 新增书源主动批量测活; 后台播放(锁屏信息/媒体键/切后台保活); 播放失败自动换源/下一集预热/源失败统计自动禁用/一键换源; 修复搜索并发崩溃; 书架按书名合并同名; 对齐5.8.1真图")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.10 · 选集/详情页目录自动定位当前集; 书架进度按最近播放集显示; 书源主动批量测活; 后台播放(锁屏信息/媒体键/切后台保活); 播放失败自动换源/下一集预热/源失败统计自动禁用/一键换源; 修复搜索并发崩溃; 书架按书名合并同名; 对齐5.8.1真图")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }

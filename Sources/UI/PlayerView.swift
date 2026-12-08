@@ -619,6 +619,9 @@ struct EpisodeListSheet: View {
         NavigationStack {
             Group {
                 if let item {
+                    // 【v1.1.10】打开选集自动定位到当前播放集（如第360集），
+                    // 不再从顶部第1集开始。用 ScrollViewReader + 当前集 URL 滚动。
+                    ScrollViewReader { proxy in
                     List {
                         // 状态行（对齐官方「状态：已完结 · N 集」）
                         Section {
@@ -668,9 +671,18 @@ struct EpisodeListSheet: View {
                         Section("共 \(item.episodes.count) 集") {
                             ForEach(filteredEpisodes) { pair in
                                 episodeRow(pair.ep, index: pair.idx, item: item)
+                                    .id(pair.ep.url)   // 【v1.1.10】稳定 id，供 scrollTo 定位
                             }
                         }
                     }
+                    // sheet 弹出后延迟滚动到当前播放集，等 List 布局完成
+                    .onAppear {
+                        guard let url = player.currentEpisodeURL else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            withAnimation(nil) { proxy.scrollTo(url, anchor: .top) }
+                        }
+                    }
+                    } // ScrollViewReader
                 } else {
                     VStack(spacing: 10) {
                         Image(systemName: "list.bullet").font(.system(size: 44)).foregroundColor(.secondary)

@@ -56,7 +56,24 @@ struct BookDetailView: View {
             : item.episodes.filter { $0.title.localizedCaseInsensitiveContains(keyword) }.count
     }
 
+    /// 【v1.1.10】定位到当前/上次播放集：先扩容分批列表让其出现在渲染范围，再滚动过去。
+    private func scrollToCurrentEpisode(_ proxy: ScrollViewProxy) {
+        let target = player.currentEpisodeURL ?? item.lastPlayedEpisodeURL
+        guard !target.isEmpty else { return }
+        guard let idx = item.episodes.firstIndex(where: { $0.url == target }) else { return }
+        // 分批显示默认只有前 120 集；当前集靠后时先扩容，否则 scrollTo 找不到目标行。
+        if idx >= initialEpisodes {
+            initialEpisodes = min(idx + 30, item.episodes.count)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(nil) { proxy.scrollTo(target, anchor: .top) }
+        }
+    }
+
     var body: some View {
+        // 【v1.1.10】打开详情页自动定位到当前/上次播放集（如第360集），
+        // 并按需扩容分批显示，避免当前集落在未加载的 120 集之后。
+        ScrollViewReader { proxy in
         List {
             // 顶部：封面 + 作者/演播/状态三行 + 来源胶囊（对齐官方 5.8.1）
             Section {
@@ -159,6 +176,8 @@ struct BookDetailView: View {
                 }
             }
         }
+        .onAppear { scrollToCurrentEpisode(proxy) }
+        } // ScrollViewReader
         .navigationTitle(item.book.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

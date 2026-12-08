@@ -248,12 +248,21 @@ struct LibraryRow: View {
 
     private var sourceName: String { registry.source(byID: item.sourceID)?.name ?? item.sourceID }
 
+    /// 【v1.1.10】当前续播集：优先 lastPlayedEpisodeURL（真正在播的那一集），
+    /// 兜底取「最后一个」有进度的集。修复「播到第360集，书架仍显示第1集」——
+    /// 旧逻辑用 firstIndex 永远命中第1集（第一次播放留下的进度），导致进度条不动。
+    private var resumeIndex: Int? {
+        if let last = item.lastPlayedEpisodeURL, !last.isEmpty,
+           let idx = item.episodes.firstIndex(where: { $0.url == last }) {
+            return idx
+        }
+        return item.episodes.lastIndex { (item.episodeProgress[$0.url] ?? 0) > 0 }
+    }
+
     /// 官方进度文案：第70/709集 · 09:04
     private var progressText: String {
-        let played = item.episodes.firstIndex { (item.episodeProgress[$0.url] ?? 0) > 0 }
-        let idx = (played ?? 0) + 1
-        let ep = item.episodes[safe: played ?? 0]
-        let url = ep?.url ?? item.lastPlayedEpisodeURL
+        let idx = (resumeIndex ?? 0) + 1
+        let url = item.episodes[safe: resumeIndex ?? 0]?.url ?? item.lastPlayedEpisodeURL
         let secs = item.episodeProgress[url] ?? 0
         let m = Int(secs) / 60, s = Int(secs) % 60
         let time = String(format: "%02d:%02d", m, s)
@@ -286,8 +295,8 @@ struct LibraryRow: View {
 
             Spacer(minLength: 4)
 
-            // 官方：右侧橙色播放按钮（断点续播）
-            if let ep = item.episodes.first(where: { (item.episodeProgress[$0.url] ?? 0) > 0 }) ?? item.episodes.first {
+            // 官方：右侧橙色播放按钮（断点续播）——【v1.1.10】从当前集续播，不再跳回第1集
+            if let ep = item.episodes[safe: resumeIndex ?? 0] ?? item.episodes.first {
                 Button {
                     Task { await play(ep, item: item) }
                 } label: {
