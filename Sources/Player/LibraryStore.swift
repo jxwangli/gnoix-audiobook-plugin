@@ -132,6 +132,11 @@ public final class LibraryStore: ObservableObject {
         items.first { $0.id == itemID }?.episodeProgress[episodeURL] ?? 0
     }
 
+    /// 【v1.4.0】章节行「已听完」标记：整本标记完成。
+    public func isFinished(itemID: String) -> Bool {
+        items.first { $0.id == itemID }?.isFinished ?? false
+    }
+
     public func setProgress(itemID: String, episodeURL: String, seconds: TimeInterval) {
         guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[idx].episodeProgress[episodeURL] = seconds
