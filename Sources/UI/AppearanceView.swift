@@ -62,13 +62,13 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.4.0").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.5.0").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("本次更新") {
-                Text("• v1.4.0：播放封面兜底搜索(修复\"第\"字占位) + 选集分段/已听完/听至进度 + 详情页更多菜单\n• v1.4.0：更换封面/刷新章节/搜索其它源/书签/下载全部/按区间下载\n• v1.3.0：收听统计近 7 天柱状图 + 播放页封面光晕 + 点击放大\n• 自动播放下一集 / 上一集下一集 / 片头片尾 / 续播回退 / 跳过静音\n• 书架二级 tab（书架/最近播放/书签/已下载）+ 分类管理\n• 详情页对齐官方：开始播放 / 作者演播状态 / 来源胶囊 / 分段标签 / 每集下载\n• 发现页：作者·播者 + 状态、实心分类胶囊\n• 真实封面（多 Referer 重试 + 搜索兜底，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记 / 搜索历史\n• 迷你播放条悬浮避让底部页签\n• 下载/本地文件/电台/账号/外观/单书设置/选集")
+                Text("• v1.5.0：搜索页对齐官方——大标题\"搜索\" + 按源白色圆角卡片分组(带>箭头) + 需验证警示条\n• v1.4.0：播放封面兜底搜索(修复\"第\"字占位) + 选集分段/已听完/听至进度 + 详情页更多菜单\n• v1.4.0：更换封面/刷新章节/搜索其它源/书签/下载全部/按区间下载\n• v1.3.0：收听统计近 7 天柱状图 + 播放页封面光晕 + 点击放大\n• 自动播放下一集 / 上一集下一集 / 片头片尾 / 续播回退 / 跳过静音\n• 书架二级 tab（书架/最近播放/书签/已下载）+ 分类管理\n• 详情页对齐官方：开始播放 / 作者演播状态 / 来源胶囊 / 分段标签 / 每集下载\n• 发现页：作者·播者 + 状态、实心分类胶囊\n• 真实封面（多 Referer 重试 + 搜索兜底，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记 / 搜索历史\n• 迷你播放条悬浮避让底部页签\n• 下载/本地文件/电台/账号/外观/单书设置/选集")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("功能说明") {
