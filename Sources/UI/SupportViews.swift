@@ -237,7 +237,13 @@ struct BookDetailView: View {
         for (i, ep) in item.episodes.enumerated() {
             let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
             if !info.url.isEmpty {
-                _ = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                if let local {
+                    await MainActor.run {
+                        DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                                 bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                    }
+                }
             }
             let n = i + 1
             if n % 5 == 0 || n == item.episodes.count {
@@ -254,7 +260,13 @@ struct BookDetailView: View {
         for (i, ep) in targets.enumerated() {
             let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
             if !info.url.isEmpty {
-                _ = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                if let local {
+                    await MainActor.run {
+                        DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                                 bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                    }
+                }
             }
             let n = i + 1
             if n % 5 == 0 || n == targets.count {
@@ -307,7 +319,13 @@ struct BookDetailView: View {
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
         guard !info.url.isEmpty else { return }
         let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
-        if local != nil { await MainActor.run { downloaded.insert(ep.url) } }
+        if let local {
+            await MainActor.run {
+                DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                         bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                downloaded.insert(ep.url)
+            }
+        }
     }
 
     private func playEpisode(_ ep: SstsEpisode) async {
