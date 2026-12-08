@@ -9,14 +9,35 @@ public struct BookPreference: Codable, Equatable {
     public var skipOutro: Int        // -1 = 跟随全局
     public var coverOverride: String // 自定义封面（本地文件名或 http URL）
     public var note: String
+    // 【v1.1.7】按剧集记住片头尾：用户在某集标记后，后续集自动应用相同位置。
+    public var introMark: Int        // 记住的片头结束秒数，-1 = 未标记
+    public var outroFromEnd: Int     // 记住的片尾距结尾秒数，-1 = 未标记
 
     public init(speed: Float = 0, skipIntro: Int = -1, skipOutro: Int = -1,
-                coverOverride: String = "", note: String = "") {
+                coverOverride: String = "", note: String = "",
+                introMark: Int = -1, outroFromEnd: Int = -1) {
         self.speed = speed
         self.skipIntro = skipIntro
         self.skipOutro = skipOutro
         self.coverOverride = coverOverride
         self.note = note
+        self.introMark = introMark
+        self.outroFromEnd = outroFromEnd
+    }
+
+    // 兼容旧 bookPrefs.json（缺 introMark/outroFromEnd 时不丢整本书设置）
+    private enum CodingKeys: String, CodingKey {
+        case speed, skipIntro, skipOutro, coverOverride, note, introMark, outroFromEnd
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speed = try c.decodeIfPresent(Float.self, forKey: .speed) ?? 0
+        skipIntro = try c.decodeIfPresent(Int.self, forKey: .skipIntro) ?? -1
+        skipOutro = try c.decodeIfPresent(Int.self, forKey: .skipOutro) ?? -1
+        coverOverride = try c.decodeIfPresent(String.self, forKey: .coverOverride) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        introMark = try c.decodeIfPresent(Int.self, forKey: .introMark) ?? -1
+        outroFromEnd = try c.decodeIfPresent(Int.self, forKey: .outroFromEnd) ?? -1
     }
 }
 
