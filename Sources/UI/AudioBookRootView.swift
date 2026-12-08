@@ -94,6 +94,13 @@ public struct AudioBookRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearch)) { _ in
             selection = 2
         }
+        // 【v1.4.0】详情页「搜索其它源」→ 切搜索 Tab；「书签」→ 切书架 Tab（二级由 LibraryView 处理）
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearchWithKeyword)) { _ in
+            selection = 2
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
+            selection = 0
+        }
     }
 
     /// 【v1.8.0】打开应用后自动播放：满足开关且当前没有在播放时，从最近播放的书断点续播。
