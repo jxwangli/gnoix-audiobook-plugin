@@ -589,7 +589,13 @@ struct EpisodeListSheet: View {
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
         guard !info.url.isEmpty else { return }
         let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
-        if local != nil { await MainActor.run { downloaded.insert(ep.url) } }
+        if let local {
+            await MainActor.run {
+                DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                         bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                downloaded.insert(ep.url)
+            }
+        }
     }
 
     private func play(_ ep: SstsEpisode, item: LibraryItem) async {
