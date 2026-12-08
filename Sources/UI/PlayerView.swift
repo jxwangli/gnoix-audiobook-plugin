@@ -79,7 +79,6 @@ struct PlayerView: View {
     @State private var showFullChapters = false      // 【v1.1.11】右上角列表 → 全屏整页目录
     @State private var showSkip = false              // 【v1.1.4】片头尾设置
     @State private var showSourceSwitch = false      // 【v1.1.7】换源面板
-    @State private var showQueue = false             // 【v1.1.7】播放队列
     @State private var isSwitching = false
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
@@ -197,8 +196,6 @@ struct PlayerView: View {
                     HStack(spacing: 16) {
                         // 【v1.1.7】一键换源：当前源播不了时切到其他书源的同名书继续播
                         Button { showSourceSwitch = true } label: { Image(systemName: "arrow.triangle.swap") }
-                        // 【v1.1.7】播放队列
-                        Button { showQueue = true } label: { Image(systemName: "list.number") }
                         Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
                         // 【v1.1.11】右上角列表 → 全屏整页目录（区别于「目录」胶囊的半屏目录）
                         Button { showFullChapters = true } label: { Image(systemName: "list.bullet") }
@@ -238,12 +235,6 @@ struct PlayerView: View {
                                 resumeAt: alt.resumeAt, coverURL: alt.coverURL)
                 }
                 .environmentObject(registry)
-            }
-            // 【v1.1.7】播放队列
-            .sheet(isPresented: $showQueue) {
-                QueueSheet()
-                    .environmentObject(player)
-                    .environmentObject(library)
             }
             // 【v1.1.11】全屏整页目录：覆盖播放页整屏，带底部迷你条
             .fullScreenCover(isPresented: $showFullChapters) {

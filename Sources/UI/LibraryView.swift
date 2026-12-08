@@ -22,9 +22,10 @@ struct LibraryView: View {
         }
     }
     @State private var tab: ShelfTab = .shelf
+    @State private var path = NavigationPath()   // 【v1.1.12】半屏目录「详情页」跳转 push 对应书籍
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // 官方顶部：二级 tab（无大标题，直接横排）+ 刷新图标
                 HStack(spacing: 18) {
@@ -65,6 +66,14 @@ struct LibraryView: View {
         // 【v1.4.0】详情页「书签」：切到书签二级 tab
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
             tab = .bookmarks
+        }
+        // 【v1.1.12】半屏目录「详情页」：切到书架 tab 并 push 对应书籍详情
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookDetail)) { note in
+            guard let id = note.object as? String,
+                  let target = library.items.first(where: { $0.id == id }) else { return }
+            tab = .shelf
+            path = NavigationPath()   // 清掉旧栈，避免多次点击叠加详情
+            path.append(target)
         }
     }
 
