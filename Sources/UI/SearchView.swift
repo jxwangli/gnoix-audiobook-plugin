@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// 【v1.6.0】独立搜索页：对齐 5.8.1 SearchScreen。
-/// 搜索框 + 源筛选标签行（全部N/各源N本）+ 结果统计（共X结果/Y源/Z失败）
-/// + 需验证源标记 + 按源分组结果 + 搜索历史。
+/// 【v1.1.3】独立搜索页：按官方 5.8.1 真图对齐。
+/// 搜索框 + 源筛选标签行（描边胶囊）+ 验证胶囊 + 搜索进度 + 平铺结果列表（橙色源徽章）+ 搜索历史。
 struct SearchView: View {
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var settings: AppSettingsStore
@@ -26,9 +25,7 @@ struct SearchView: View {
     private var okSources: Int { outcomes.filter { !$0.failed }.count }
     private var failedSources: Int { outcomes.filter { $0.failed }.count }
 
-    /// 需要人机验证的源（对齐 5.8.1「需验证」警示条）
-    /// 优先列出带登录/验证码标记的失败源；若无标记则退回失败源列表（最多 8 个），
-    /// 避免旧包里失败源无 hasLogin 标记时警示条完全不出现。
+    /// 需要人机验证的源（对齐 5.8.1「🛡源名·验证」胶囊）
     private var verifySources: [String] {
         let failed = outcomes.filter { $0.failed }
         let loginOnes = failed.filter { $0.source.hasLogin }.map { $0.source.name }
@@ -36,7 +33,6 @@ struct SearchView: View {
         return Array(failed.prefix(8).map { $0.source.name })
     }
 
-    /// 按筛选过滤后的结果
     private var filteredResults: [(source: SstsSource, result: SstsSearchResult)] {
         if filterSourceID.isEmpty { return results }
         return results.filter { $0.source.id == filterSourceID }
@@ -45,20 +41,7 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // 【v1.1.2】官方 5.8.1 搜索页大标题（第二张截图顶部"搜索"）
-                // 右侧版本水印：用于真机确认装的是新包（旧包无此水印，搜索页也没有大标题）
-                HStack(alignment: .firstTextBaseline) {
-                    Text("搜索")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                    Spacer()
-                    Text("v1.1.2").font(.caption2.weight(.semibold))
-                        .foregroundColor(.white).padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Color.orange).cornerRadius(8)
-                }
-                .padding(.horizontal)
-                .padding(.top, 2)
-
-                // 搜索框
+                // 【v1.1.3】对齐官方 5.8.1：顶部直接搜索框，无大标题/版本水印
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                     TextField("搜索书名、作者、演播", text: $query)
@@ -76,12 +59,11 @@ struct SearchView: View {
                 if searching && outcomes.isEmpty {
                     VStack(spacing: 10) {
                         ProgressView()
-                        Text("正在搜索 \(registry.searchableSources.count) 个源…")
+                        Text("正在搜索… \(outcomes.count)/\(registry.searchableSources.count)")
                             .font(.caption).foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if searched {
-                    // 源筛选标签行
                     if !outcomes.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -94,31 +76,43 @@ struct SearchView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal).padding(.vertical, 8)
                         }
-                        // 统计行
-                        HStack {
-                            Text("共 \(totalCount) 个结果，来自 \(okSources) 个源")
-                            if failedSources > 0 {
-                                Text("，\(failedSources) 个源失败").foregroundColor(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .font(.caption2).foregroundColor(.secondary)
-                        .padding(.horizontal)
-                        // 需验证提示
+                        // 【v1.1.3】验证胶囊（官方：🛡源名·验证 横排）
                         if !verifySources.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(verifySources, id: \.self) { name in
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "checkmark.shield")
+                                            Text("\(name)·验证")
+                                        }
+                                        .font(.caption2).foregroundColor(.secondary)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(Color(.secondarySystemBackground)).cornerRadius(13)
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+                        // 搜索进度 / 结果统计
+                        if searching {
                             HStack(spacing: 4) {
-                                Image(systemName: "exclamationmark.shield").foregroundColor(.orange)
-                                Text("需验证：\(verifySources.joined(separator: "、"))")
-                                    .font(.caption2).foregroundColor(.orange)
+                                ProgressView().scaleEffect(0.6)
+                                Text("正在搜索… \(outcomes.count)/\(registry.searchableSources.count)")
+                            }
+                            .font(.caption2).foregroundColor(.secondary).padding(.horizontal)
+                        } else {
+                            HStack {
+                                Text("共 \(totalCount) 个结果，来自 \(okSources) 个源")
+                                if failedSources > 0 {
+                                    Text("，\(failedSources) 个源失败").foregroundColor(.secondary)
+                                }
                                 Spacer()
                             }
-                            .padding(.horizontal)
+                            .font(.caption2).foregroundColor(.secondary).padding(.horizontal)
                         }
                     }
-                    // 结果
                     if filteredResults.isEmpty {
                         VStack(spacing: 10) {
                             Image(systemName: "magnifyingglass").font(.system(size: 44)).foregroundColor(.secondary)
@@ -134,13 +128,9 @@ struct SearchView: View {
                     SearchHistoryView(query: $query, onSelect: { performSearch(keyword: $0) })
                 }
             }
-            // 【v1.5.0】对齐官方：大标题已用自定义 Text 渲染，此处用空标题避免与导航条小标题重复。
-            // 注：Gnoix 容器内 NavigationStack 的 navigationTitle 大标题样式不稳定，自定义更可靠；
-            // 保留导航条本身，确保 push 详情页时返回按钮正常。
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
         }
-        // 【v1.4.0】详情页「搜索其它源」：接收预填关键词并自动搜索
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearchWithKeyword)) { note in
             if let kw = note.object as? String, !kw.isEmpty {
                 performSearch(keyword: kw)
@@ -159,7 +149,6 @@ struct SearchView: View {
         outcomes = []
         filterSourceID = ""
 
-        // 超时兜底
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(settings.searchTimeout) * 1_000_000_000)
             searching = false
@@ -189,8 +178,10 @@ private struct FilterChip: View {
             Text(title)
                 .font(.caption)
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(selected ? Color.orange : Color(.secondarySystemBackground))
-                .foregroundColor(selected ? .white : .primary)
+                .foregroundColor(selected ? .orange : .secondary)
+                .background(selected ? Color.orange.opacity(0.12) : Color.clear)
+                .overlay(RoundedRectangle(cornerRadius: 14)
+                    .stroke(selected ? Color.orange.opacity(0.6) : Color(.systemGray4), lineWidth: 1))
                 .cornerRadius(14)
         }
         .buttonStyle(.plain)
@@ -246,40 +237,33 @@ private struct SearchHistoryView: View {
 private struct ResultsList: View {
     let results: [(source: SstsSource, result: SstsSearchResult)]
     var body: some View {
-        // 【v1.5.0】官方 5.8.1：按源分组的白色圆角卡片，每行右侧 > 箭头（第二张截图）
-        // insetGrouped 样式让每个 Section 呈现为独立白色卡片，header 显示"源名 N本"。
-        List {
-            ForEach(results, id: \.source.id) { group in
-                Section {
+        // 【v1.1.3】官方 5.8.1 真图：平铺列表（无分组卡片/无右箭头），每行带橙色源徽章。
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(results, id: \.source.id) { group in
                     ForEach(group.result.books) { book in
                         NavigationLink(value: BookRoute(sourceID: group.source.id, book: book)) {
                             SearchResultRow(book: book, sourceName: group.source.name, sourceID: group.source.id)
                         }
-                    }
-                } header: {
-                    HStack {
-                        Text(group.source.name)
-                        Spacer()
-                        Text("\(group.result.books.count) 本").font(.caption2).foregroundColor(.secondary)
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 66)
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
         .navigationDestination(for: BookRoute.self) { route in
             SourceBookDetailView(sourceID: route.sourceID, book: route.book)
         }
     }
 }
 
-/// 【v1.1.1】搜索结果行：对齐官方——封面 + 标题 + 侠名·作者 + 简介 + 连载状态，右侧由 NavigationLink 自动给 > 箭头。
+/// 【v1.1.3】搜索结果行：官方 5.8.1 真图——封面 + 标题 + 佚名·作者 + 简介 + 橙色源徽章 + 连载状态。
 private struct SearchResultRow: View {
     let book: SstsBook
     let sourceName: String
     var sourceID: String = ""
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            // 【v1.1.1】封面调大到接近官方竖图比例（原 46×62 偏小）
             CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
                 .frame(width: 56, height: 76).clipped().cornerRadius(5)
             VStack(alignment: .leading, spacing: 4) {
@@ -287,15 +271,19 @@ private struct SearchResultRow: View {
                 let presenter = [book.author, book.artist].filter { !$0.isEmpty }.joined(separator: "·")
                 Text(presenter.isEmpty ? sourceName : presenter)
                     .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                // 【v1.1.1】恢复简介（用户要求保留信息，不靠删简介来抄官方样式）
                 if !book.intro.isEmpty {
                     Text(book.intro).font(.caption2).foregroundColor(.secondary).lineLimit(2)
                 }
-                if !book.status.isEmpty {
-                    Text(book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(sourceName).font(.caption2).foregroundColor(.orange)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.12)).cornerRadius(3)
+                    if !book.status.isEmpty {
+                        Text(book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                    }
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 6).padding(.horizontal)
     }
 }
