@@ -26,9 +26,14 @@ struct SearchView: View {
     private var okSources: Int { outcomes.filter { !$0.failed }.count }
     private var failedSources: Int { outcomes.filter { $0.failed }.count }
 
-    /// 需要人机验证的源（源脚本提供 loginUrl 或 verify 标记）
+    /// 需要人机验证的源（对齐 5.8.1「需验证」警示条）
+    /// 优先列出带登录/验证码标记的失败源；若无标记则退回失败源列表（最多 8 个），
+    /// 避免旧包里失败源无 hasLogin 标记时警示条完全不出现。
     private var verifySources: [String] {
-        outcomes.filter { $0.failed && $0.source.hasLogin }.map { $0.source.name }
+        let failed = outcomes.filter { $0.failed }
+        let loginOnes = failed.filter { $0.source.hasLogin }.map { $0.source.name }
+        if !loginOnes.isEmpty { return Array(loginOnes.prefix(8)) }
+        return Array(failed.prefix(8).map { $0.source.name })
     }
 
     /// 按筛选过滤后的结果
@@ -40,6 +45,13 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                // 【v1.5.0】官方 5.8.1 搜索页大标题（第二张截图顶部"搜索"）
+                Text("搜索")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.top, 2)
+
                 // 搜索框
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundColor(.secondary)
@@ -116,7 +128,11 @@ struct SearchView: View {
                     SearchHistoryView(query: $query, onSelect: { performSearch(keyword: $0) })
                 }
             }
-            .navigationTitle("搜索")
+            // 【v1.5.0】对齐官方：大标题已用自定义 Text 渲染，此处用空标题避免与导航条小标题重复。
+            // 注：Gnoix 容器内 NavigationStack 的 navigationTitle 大标题样式不稳定，自定义更可靠；
+            // 保留导航条本身，确保 push 详情页时返回按钮正常。
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
         }
         // 【v1.4.0】详情页「搜索其它源」：接收预填关键词并自动搜索
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearchWithKeyword)) { note in
@@ -224,12 +240,14 @@ private struct SearchHistoryView: View {
 private struct ResultsList: View {
     let results: [(source: SstsSource, result: SstsSearchResult)]
     var body: some View {
+        // 【v1.5.0】官方 5.8.1：按源分组的白色圆角卡片，每行右侧 > 箭头（第二张截图）
+        // insetGrouped 样式让每个 Section 呈现为独立白色卡片，header 显示"源名 N本"。
         List {
             ForEach(results, id: \.source.id) { group in
                 Section {
                     ForEach(group.result.books) { book in
                         NavigationLink(value: BookRoute(sourceID: group.source.id, book: book)) {
-                            BookRow(book: book, sourceName: group.source.name, sourceID: group.source.id)
+                            SearchResultRow(book: book, sourceName: group.source.name, sourceID: group.source.id)
                         }
                     }
                 } header: {
@@ -241,8 +259,32 @@ private struct ResultsList: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .navigationDestination(for: BookRoute.self) { route in
             SourceBookDetailView(sourceID: route.sourceID, book: route.book)
         }
+    }
+}
+
+/// 【v1.5.0】搜索结果行：对齐官方——封面 + 标题 + 侠名·作者 + 连载状态，无简介，右侧由 NavigationLink 自动给 > 箭头。
+private struct SearchResultRow: View {
+    let book: SstsBook
+    let sourceName: String
+    var sourceID: String = ""
+    var body: some View {
+        HStack(spacing: 10) {
+            CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
+                .frame(width: 46, height: 62).clipped().cornerRadius(4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(book.title).font(.subheadline).lineLimit(1).foregroundColor(.primary)
+                let presenter = [book.author, book.artist].filter { !$0.isEmpty }.joined(separator: "·")
+                Text(presenter.isEmpty ? sourceName : presenter)
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                if !book.status.isEmpty {
+                    Text(book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
