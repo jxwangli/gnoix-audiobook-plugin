@@ -67,6 +67,7 @@ struct PlayerView: View {
     @State private var showSleep = false
     @State private var showBookmarks = false
     @State private var showEpisodes = false
+    @State private var showSkip = false              // 【v1.1.4】片头尾设置
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
     @State private var coverExpanded = false   // 【v1.3.0】GestureCover：点击封面放大
@@ -77,25 +78,52 @@ struct PlayerView: View {
                 // 【v1.3.0】PlayerAmbientGlow：封面取色生成环境光晕（对齐官方 5.8.1）
                 AmbientGlow(coverURL: player.currentCoverURL, sourceID: player.currentSourceID)
 
-            VStack(spacing: 20) {
-                // 封面（点击放大/还原，对齐官方 GestureCover）
+            VStack(spacing: 16) {
+                // 【v1.1.4】封面：对齐官方大封面（约屏幕宽 60%，正方形）
                 CoverImage(url: player.currentCoverURL, sourceID: player.currentSourceID, fallbackTitle: player.currentTitle)
-                    .frame(width: coverExpanded ? 260 : 200, height: coverExpanded ? 260 : 200)
+                    .frame(width: coverExpanded ? 300 : 250, height: coverExpanded ? 300 : 250)
                     .clipped().cornerRadius(16)
-                    .shadow(radius: 8).padding(.top, 10)
+                    .shadow(radius: 8).padding(.top, 6)
                     .animation(.spring(response: 0.35), value: coverExpanded)
                     .contentShape(Rectangle())
                     .onTapGesture { coverExpanded.toggle() }
 
-                Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
-                    .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2)
-                // 【v1.8.0】集数显示（第 N / 共 M 集）
-                if player.episodeCount > 0 {
-                    Text("第 \(player.episodeIndex) / \(player.episodeCount) 集")
-                        .font(.caption).foregroundColor(.orange)
-                }
-                if player.isBuffering {
-                    HStack(spacing: 6) { ProgressView(); Text("正在下载音频…").font(.caption).foregroundColor(.secondary) }
+                // 【v1.1.4】标题区：章节标题 + 副标题(书名·作者) + 橙色集数胶囊「第N/M集·目录>」+ 已在书架
+                VStack(spacing: 6) {
+                    Text(player.currentTitle.isEmpty ? "未播放" : player.currentTitle)
+                        .font(.headline.bold()).multilineTextAlignment(.center).lineLimit(2)
+                    if let it = currentLibraryItem {
+                        let presenters = [it.book.author, it.book.artist].filter { !$0.isEmpty }.joined(separator: "·")
+                        Text("\(it.book.title)\(presenters.isEmpty ? "" : " | \(presenters)")")
+                            .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center).lineLimit(1)
+                    }
+                    HStack(spacing: 8) {
+                        if player.episodeCount > 0 {
+                            Button { showEpisodes = true } label: {
+                                HStack(spacing: 3) {
+                                    Text("第 \(player.episodeIndex) / \(player.episodeCount) 集")
+                                    Image(systemName: "chevron.right").font(.caption2)
+                                }
+                                .font(.caption2.weight(.semibold)).foregroundColor(.orange)
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(Color.orange.opacity(0.12)).cornerRadius(12)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button { toggleShelf() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isInShelf ? "heart.fill" : "heart")
+                                Text(isInShelf ? "已在书架" : "加入书架")
+                            }
+                            .font(.caption2.weight(.semibold)).foregroundColor(.pink)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.pink.opacity(0.12)).cornerRadius(12)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if player.isBuffering {
+                        HStack(spacing: 6) { ProgressView(); Text("正在下载音频…").font(.caption).foregroundColor(.secondary) }
+                    }
                 }
 
                 // 进度
@@ -112,50 +140,51 @@ struct PlayerView: View {
                 }
                 .padding(.horizontal)
 
-                // 主控制（快进步长跟随设置）
-                HStack(spacing: 44) {
+                // 【v1.1.4】主控制5键：上一集 | 后退 | 播放 | 前进 | 下一集（对齐官方）
+                HStack(spacing: 0) {
+                    Button { Task { await playAdjacent(delta: -1) } } label: {
+                        Image(systemName: "backward.end.fill").font(.system(size: 26))
+                    }.frame(maxWidth: .infinity)
                     Button { Task { await player.skip(-Double(settings.seekStep)) } } label: {
-                        Image(systemName: "gobackward").font(.system(size: 32))
-                    }
+                        Image(systemName: "gobackward").font(.system(size: 30))
+                    }.frame(maxWidth: .infinity)
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 68)).foregroundColor(.orange)
-                    }
+                            .font(.system(size: 64)).foregroundColor(.orange)
+                    }.frame(maxWidth: .infinity)
                     Button { Task { await player.skip(Double(settings.seekStep)) } } label: {
-                        Image(systemName: "forward").font(.system(size: 32))
-                    }
+                        Image(systemName: "forward").font(.system(size: 30))
+                    }.frame(maxWidth: .infinity)
+                    Button { Task { await playAdjacent(delta: 1) } } label: {
+                        Image(systemName: "forward.end.fill").font(.system(size: 26))
+                    }.frame(maxWidth: .infinity)
                 }
+                .padding(.horizontal, 4)
 
-                // 工具栏：对齐 5.8.1 的 Sheet 入口
-                // 【v1.8.0】新增上一集/下一集，走播放器统一队列（自动续播同链路）
+                // 【v1.1.4】底部工具栏4键：倍速 | 音量 | 片头尾 | 定时（对齐官方）
                 HStack(spacing: 0) {
-                    ToolButton(system: "backward.end.fill", title: "上一集") {
-                        Task { await playAdjacent(delta: -1) }
-                    }
-                    ToolButton(system: "forward.end.fill", title: "下一集") {
-                        Task { await playAdjacent(delta: 1) }
-                    }
-                    ToolButton(system: "bookmark", title: "书签") { showBookmarks = true }
-                    ToolButton(system: "timer", title: player.sleepTimerRemaining.map { "\($0 / 60)分" } ?? "定时") { showSleep = true }
                     ToolButton(system: "speedometer", title: String(format: "%.1fx", player.rate)) { showSpeed = true }
-                    ToolButton(system: "list.bullet", title: "选集") { showEpisodes = true }
-                }
-                .padding(.horizontal)
-                // 【v1.8.0】音量与快捷记书签移到次行，避免工具栏拥挤
-                HStack(spacing: 0) {
                     ToolButton(system: "speaker.wave.2", title: "音量") { showVolume = true }
-                    ToolButton(system: "bookmark.fill", title: "记书签") { addBookmark() }
+                    ToolButton(system: "timelapse", title: "片头尾") { showSkip = true }
+                    ToolButton(system: "timer", title: player.sleepTimerRemaining.map { "\($0 / 60)分" } ?? "定时") { showSleep = true }
                 }
                 .padding(.horizontal)
 
                 Spacer(minLength: 0)
             }
             .padding()
-            .navigationTitle("正在播放")
+            // 【v1.1.4】顶部中间显示来源名（官方显示「喜马拉雅」），左右放收起/书签/目录
+            .navigationTitle(sourceName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 16) {
+                        Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
+                        Button { showEpisodes = true } label: { Image(systemName: "list.bullet") }
+                    }
                 }
             }
             // Sheets
@@ -175,6 +204,7 @@ struct PlayerView: View {
                     .environmentObject(library)
                     .environmentObject(registry)
             }
+            .sheet(isPresented: $showSkip) { SkipIntroSheet().environmentObject(settings) }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}
             }
@@ -183,6 +213,30 @@ struct PlayerView: View {
                 if player.rate == 1.0 && settings.defaultSpeed != 1.0 { player.setRate(settings.defaultSpeed) }
             }
             } // ZStack
+        }
+    }
+
+    // 【v1.1.4】播放页顶部信息：来源名 / 当前书 / 是否在书架
+    private var sourceName: String {
+        guard let sid = player.currentItemID,
+              let sep = sid.range(of: "||") else { return "" }
+        let id = String(sid[..<sep.lowerBound])
+        return registry.source(byID: id)?.name ?? ""
+    }
+    private var currentLibraryItem: LibraryItem? {
+        library.items.first { $0.id == player.currentItemID }
+    }
+    private var isInShelf: Bool {
+        guard let it = currentLibraryItem else { return false }
+        return library.contains(sourceID: it.sourceID, bookURL: it.book.bookUrl)
+    }
+    /// 【v1.1.4】红心：在书架则移除，否则重新加入（播放即入库，这里主要做视觉切换）
+    private func toggleShelf() {
+        guard let it = currentLibraryItem else { return }
+        if library.contains(sourceID: it.sourceID, bookURL: it.book.bookUrl) {
+            library.remove(it)
+        } else {
+            library.addOrUpdate(sourceID: it.sourceID, book: it.book, episodes: it.episodes)
         }
     }
 
@@ -224,6 +278,39 @@ private struct ToolButton: View {
             .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 片头尾（v1.1.4，对齐官方「片头尾」入口）
+struct SkipIntroSheet: View {
+    @EnvironmentObject private var settings: AppSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(header: Text("跳过片头尾（秒）")) {
+                    Stepper(value: Binding(
+                        get: { settings.skipIntro },
+                        set: { settings.setSkipIntro($0) }
+                    ), in: 0...300, step: 5) {
+                        HStack { Text("片头"); Spacer(); Text("\(settings.skipIntro) 秒").foregroundColor(.secondary) }
+                    }
+                    Stepper(value: Binding(
+                        get: { settings.skipOutro },
+                        set: { settings.setSkipOutro($0) }
+                    ), in: 0...300, step: 5) {
+                        HStack { Text("片尾"); Spacer(); Text("\(settings.skipOutro) 秒").foregroundColor(.secondary) }
+                    }
+                }
+                Section {
+                    Text("0 表示不跳过。设置后本集及之后播放自动生效。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+            }
+            .navigationTitle("片头尾")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
+        }
     }
 }
 
