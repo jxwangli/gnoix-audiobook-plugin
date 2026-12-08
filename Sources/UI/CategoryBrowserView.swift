@@ -193,8 +193,21 @@ struct SourceBookDetailView: View {
     @State private var reversed = false
     @State private var showSearch = false
     @State private var downloaded: Set<String> = []
+    // 【v1.4.0】官方「更多菜单」：更换封面/刷新章节/搜索其它源/书签/下载全部/按区间下载
+    @State private var showBookSettings = false
+    @State private var showMoreMenu = false
+    @State private var showRangeDownload = false
+    @State private var rangeFrom = ""
+    @State private var rangeTo = ""
+    @State private var batchDownloading = false
+    @State private var batchStatus = ""
 
     private var sourceName: String { registry.source(byID: sourceID)?.name ?? sourceID }
+    private var itemID: String { "\(sourceID)||\(book.bookUrl)" }
+    private var statusMenuText: String {
+        let s = detailStatus.isEmpty ? book.status : detailStatus
+        return "状态：\(s.isEmpty ? "连载中" : s) · \(episodes.count) 集"
+    }
 
     /// 官方分段标签：全部 / 1-50 / 51-100 …（按 50 集一组）
     private var segments: [(label: String, range: ClosedRange<Int>?)] {
@@ -336,16 +349,139 @@ struct SourceBookDetailView: View {
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // 收藏（对齐官方 ♡）
                 Button {
                     library.addOrUpdate(sourceID: sourceID, book: withCover(book), episodes: episodes)
                 } label: {
                     Image(systemName: library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? "heart.fill" : "heart")
                         .foregroundColor(library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? .orange : .primary)
                 }
+                // 【v1.4.0】官方「更多菜单」
+                Menu {
+                    // 状态行
+                    Label(statusMenuText, systemImage: "info.circle")
+                    Divider()
+                    Button { showBookSettings = true } label: { Label("更换封面", systemImage: "photo") }
+                    Button { Task { await refreshChapters() } } label: { Label("刷新章节", systemImage: "arrow.clockwise") }
+                    Button { searchOtherSources() } label: { Label("搜索其它源", systemImage: "magnifyingglass") }
+                    Button { showBookmarksForBook() } label: { Label("书签", systemImage: "bookmark") }
+                    Button { Task { await downloadAll() } } label: { Label("下载全部章节", systemImage: "square.and.arrow.down") }
+                    Button { showRangeDownload = true } label: { Label("按区间下载...", systemImage: "arrow.down.circle") }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
+        }
+        .sheet(isPresented: $showBookSettings) {
+            BookSettingsSheet(itemID: itemID, bookTitle: book.title, defaultCover: effectiveCover)
+                .environmentObject(BookPrefsStore.shared)
+                .environmentObject(AppSettingsStore.shared)
+                .environmentObject(library)
+        }
+        .sheet(isPresented: $showRangeDownload) {
+            rangeDownloadSheet
+        }
+        .overlay(alignment: .bottom) {
+            if batchDownloading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(batchStatus).font(.caption)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(.regularMaterial).cornerRadius(20)
+                .padding(.bottom, 12)
             }
         }
         .task { await loadDetail() }
+    }
+
+    /// 刷新章节：重新拉 bookDetail 覆盖目录，并写回书架（不丢进度）
+    private func refreshChapters() async {
+        guard let source = registry.source(byID: sourceID) else { return }
+        let detail = await Task.detached {
+            source.engine.bookDetail(source, bookUrl: book.bookUrl, loadEpisodes: true)
+        }.value
+        await MainActor.run {
+            if !detail.episodes.isEmpty { episodes = detail.episodes }
+            library.addOrUpdate(sourceID: sourceID, book: withCover(book), episodes: episodes)
+            detailStatus = detail.status
+        }
+    }
+
+    /// 搜索其它源：用书名跳到搜索 Tab（搜索框预填由通知携带）
+    private func searchOtherSources() {
+        NotificationCenter.default.post(name: .audiobookOpenSearchWithKeyword, object: book.title)
+    }
+
+    /// 书签：跳到书签 Tab
+    private func showBookmarksForBook() {
+        NotificationCenter.default.post(name: .audiobookOpenBookmarks, object: itemID)
+    }
+
+    /// 下载全部章节
+    private func downloadAll() async {
+        guard let source = registry.source(byID: sourceID), !episodes.isEmpty else { return }
+        await MainActor.run { batchDownloading = true; batchStatus = "下载 0/\(episodes.count)" }
+        for (i, ep) in episodes.enumerated() {
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+            if !info.url.isEmpty {
+                _ = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+            }
+            let n = i + 1
+            if n % 5 == 0 || n == episodes.count {
+                await MainActor.run { batchStatus = "下载 \(n)/\(episodes.count)" }
+            }
+        }
+        await MainActor.run {
+            batchDownloading = false
+            downloaded = Set(episodes.map { $0.url })
+        }
+    }
+
+    /// 按区间下载 Sheet
+    private var rangeDownloadSheet: some View {
+        NavigationStack {
+            Form {
+                Section("下载区间（第 N 集 至 第 M 集）") {
+                    TextField("起始集，如 1", text: $rangeFrom).keyboardType(.numberPad)
+                    TextField("结束集，如 50", text: $rangeTo).keyboardType(.numberPad)
+                }
+                Section {
+                    Button("开始下载") {
+                        let from = (Int(rangeFrom) ?? 1) - 1
+                        let to = (Int(rangeTo) ?? episodes.count) - 1
+                        showRangeDownload = false
+                        Task { await downloadRange(from: max(0, from), to: min(episodes.count - 1, to)) }
+                    }
+                    .disabled(episodes.isEmpty)
+                }
+            }
+            .navigationTitle("按区间下载")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showRangeDownload = false } } }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func downloadRange(from: Int, to: Int) async {
+        guard let source = registry.source(byID: sourceID), from <= to else { return }
+        let targets = Array(episodes[from...to])
+        await MainActor.run { batchDownloading = true; batchStatus = "下载 0/\(targets.count)" }
+        for (i, ep) in targets.enumerated() {
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+            if !info.url.isEmpty {
+                _ = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+            }
+            let n = i + 1
+            if n % 5 == 0 || n == targets.count {
+                await MainActor.run { batchStatus = "下载 \(n)/\(targets.count)" }
+            }
+        }
+        await MainActor.run {
+            batchDownloading = false
+            for ep in targets { downloaded.insert(ep.url) }
+        }
     }
 
     private func infoRow(label: String, value: String) -> some View {
@@ -428,23 +564,42 @@ struct EpisodeRow: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var radios: RadioStore
 
+    /// 【v1.4.0】当前播放集高亮 + 已听完/听至进度（对齐 5.8.1 章节行）
+    private var isCurrent: Bool { player.currentEpisodeURL == episode.url && !episode.live }
+    private var itemID: String { "\(sourceID)||\(book.bookUrl)" }
+
     var body: some View {
         HStack(spacing: 10) {
             Button {
                 Task { await playEpisode() }
             } label: {
-                HStack {
-                    Image(systemName: episode.live ? "radio" : (player.currentEpisodeURL == episode.url && player.isPlaying ? "pause.circle.fill" : "play.circle"))
-                        .foregroundColor(.orange)
-                    VStack(alignment: .leading) {
-                        Text(episode.title).font(.subheadline).lineLimit(1)
-                        if !episode.broadcastDate.isEmpty {
-                            Text("\(episode.broadcastDate)").font(.caption2).foregroundColor(.secondary)
+                HStack(spacing: 8) {
+                    if isCurrent && player.isPlaying {
+                        HStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { _ in Capsule().fill(Color.orange).frame(width: 2, height: 10) }
+                        }.frame(width: 16)
+                    } else {
+                        Image(systemName: episode.live ? "radio" : (isCurrent ? "play.circle.fill" : "play.circle"))
+                            .foregroundColor(.orange).frame(width: 16)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(episode.title)
+                            .font(.subheadline)
+                            .foregroundColor(isCurrent ? .orange : .primary)
+                            .lineLimit(1)
+                        if isCurrent && player.duration > 0 && player.currentTime > 0 {
+                            Text("听至 \(fmtClock(player.currentTime)) · \(Int(player.currentTime / player.duration * 100))%")
+                                .font(.caption2).foregroundColor(.orange)
+                        } else if library.isFinished(itemID: itemID) {
+                            Text("已听完").font(.caption2).foregroundColor(.green)
+                        } else if !episode.broadcastDate.isEmpty {
+                            Text(episode.broadcastDate).font(.caption2).foregroundColor(.secondary)
+                        } else {
+                            let progress = library.progress(for: itemID, episodeURL: episode.url)
+                            if progress > 0 { Text("已听 \(fmtClock(progress))").font(.caption2).foregroundColor(.secondary) }
                         }
                     }
                     Spacer()
-                    let progress = library.progress(for: "\(sourceID)||\(book.bookUrl)", episodeURL: episode.url)
-                    if progress > 0 { Text("已听 \(Int(progress))s").font(.caption2).foregroundColor(.secondary) }
                 }
             }
             .buttonStyle(.plain)
@@ -471,6 +626,11 @@ struct EpisodeRow: View {
             }
         }
         .padding(.vertical, 6)
+    }
+
+    private func fmtClock(_ t: TimeInterval) -> String {
+        guard t.isFinite && t >= 0 else { return "0分0秒" }
+        return "\(Int(t) / 60)分\(Int(t) % 60)秒"
     }
 
     private func playEpisode() async {
