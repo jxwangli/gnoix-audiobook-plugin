@@ -563,6 +563,10 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         guard !endedTriggered else { return }
         endedTriggered = true
         isPlaying = false
+        // 【v1.1.11】播完/片尾跳过后标记本集已听完（对齐 5.8.1 目录「已听完」）
+        if let itemID = currentItemID, let ep = currentEpisodeURL {
+            LibraryStore.shared.markEpisodeFinished(itemID: itemID, episodeURL: ep)
+        }
         // 「本集播完暂停」：不自动下一集
         if pauseAtEnd {
             pauseAtEnd = false

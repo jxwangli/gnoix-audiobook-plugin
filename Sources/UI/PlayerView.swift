@@ -76,6 +76,7 @@ struct PlayerView: View {
     @State private var showSleep = false
     @State private var showBookmarks = false
     @State private var showEpisodes = false
+    @State private var showFullChapters = false      // 【v1.1.11】右上角列表 → 全屏整页目录
     @State private var showSkip = false              // 【v1.1.4】片头尾设置
     @State private var showSourceSwitch = false      // 【v1.1.7】换源面板
     @State private var showQueue = false             // 【v1.1.7】播放队列
@@ -199,7 +200,8 @@ struct PlayerView: View {
                         // 【v1.1.7】播放队列
                         Button { showQueue = true } label: { Image(systemName: "list.number") }
                         Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
-                        Button { showEpisodes = true } label: { Image(systemName: "list.bullet") }
+                        // 【v1.1.11】右上角列表 → 全屏整页目录（区别于「目录」胶囊的半屏目录）
+                        Button { showFullChapters = true } label: { Image(systemName: "list.bullet") }
                     }
                 }
             }
@@ -242,6 +244,13 @@ struct PlayerView: View {
                 QueueSheet()
                     .environmentObject(player)
                     .environmentObject(library)
+            }
+            // 【v1.1.11】全屏整页目录：覆盖播放页整屏，带底部迷你条
+            .fullScreenCover(isPresented: $showFullChapters) {
+                FullChapterListView()
+                    .environmentObject(player)
+                    .environmentObject(library)
+                    .environmentObject(registry)
             }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}
@@ -583,6 +592,12 @@ struct EpisodeListSheet: View {
 
     private var item: LibraryItem? { library.items.first { $0.id == player.currentItemID } }
 
+    /// 【v1.1.11】当前播放集在目录里的序号（1-based），供「正在播第 N 集」副标题
+    private var currentIndex: Int {
+        guard let item, let url = player.currentEpisodeURL else { return 0 }
+        return (item.episodes.firstIndex { $0.url == url } ?? -1) + 1
+    }
+
     /// 官方分段标签：全部 / 1-50 / 51-100 …
     private var segments: [(label: String, range: ClosedRange<Int>?)] {
         guard let eps = item?.episodes, !eps.isEmpty else { return [] }
@@ -623,52 +638,15 @@ struct EpisodeListSheet: View {
                     // 不再从顶部第1集开始。用 ScrollViewReader + 当前集 URL 滚动。
                     ScrollViewReader { proxy in
                     List {
-                        // 状态行（对齐官方「状态：已完结 · N 集」）
+                        // 【v1.1.11】对齐 5.8.1 半屏「目录」：副标题「正在播第 N 集 · 共 M 集」，
+                        // 无分段标签 / 无状态行 / 无倒序；章节行带【序号】+ 当前集小喇叭。
                         Section {
-                            HStack {
-                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary)
-                                Text("状态：\(item.statusText) · \(item.episodes.count) 集")
-                                    .font(.subheadline)
-                                Spacer()
-                                Button { reversed.toggle() } label: {
-                                    Label(reversed ? "正序显示" : "倒序显示", systemImage: "arrow.up.arrow.down")
-                                        .font(.caption)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            Button { showSearch.toggle() } label: {
-                                Label(showSearch ? "收起搜索" : "搜索章节", systemImage: "magnifyingglass")
-                                    .font(.subheadline)
-                            }
-                            if showSearch {
-                                TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
-                            }
+                            Text("正在播第 \(currentIndex) 集 · 共 \(item.episodes.count) 集")
+                                .font(.caption).foregroundColor(.secondary)
                         }
 
-                        // 分段标签（官方胶囊，横向滚动）
-                        if segments.count > 1 {
-                            Section {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(segments.indices, id: \.self) { i in
-                                            Button {
-                                                selectedSegment = i
-                                            } label: {
-                                                Text(segments[i].label).font(.caption)
-                                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                                    .background(selectedSegment == i ? Color.orange : Color(.secondarySystemBackground))
-                                                    .foregroundColor(selectedSegment == i ? .white : .primary)
-                                                    .cornerRadius(14)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 章节列表
-                        Section("共 \(item.episodes.count) 集") {
+                        // 章节列表（带序号）
+                        Section {
                             ForEach(filteredEpisodes) { pair in
                                 episodeRow(pair.ep, index: pair.idx, item: item)
                                     .id(pair.ep.url)   // 【v1.1.10】稳定 id，供 scrollTo 定位
@@ -692,38 +670,34 @@ struct EpisodeListSheet: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .navigationTitle("选集")
+            .navigationTitle("目录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                // 【v1.1.11】对齐 5.8.1 半屏目录：左「完成」、右「详情页」
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("详情页") {
+                        dismiss()
+                        if let item { NotificationCenter.default.post(name: .audiobookOpenBookDetail, object: item.id) }
+                    }
+                    .foregroundColor(.orange)
+                }
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    /// 单集行：当前播放高亮 + 播放中动画 + 已听完/听至进度 + 下载图标（对齐 5.8.1）
+    /// 【v1.1.11】对齐 5.8.1 半屏目录行：序号 + 标题 + 进度，当前集高亮 + 右侧小喇叭，无下载箭头
     @ViewBuilder
     private func episodeRow(_ ep: SstsEpisode, index: Int, item: LibraryItem) -> some View {
         let isCurrent = player.currentEpisodeURL == ep.url
         let progress = item.episodeProgress[ep.url] ?? 0
-        let isFinished = item.isFinished || (isCurrent && player.duration > 0 && player.currentTime >= player.duration * 0.98)
+        let isFinished = item.finishedEpisodes.contains(ep.url) || item.isFinished
         HStack(spacing: 10) {
             Button {
                 Task { await play(ep, item: item); dismiss() }
             } label: {
                 HStack(spacing: 8) {
-                    if isCurrent && player.isPlaying {
-                        HStack(spacing: 2) {
-                            ForEach(0..<3, id: \.self) { _ in
-                                Capsule().fill(Color.orange).frame(width: 2, height: 10)
-                            }
-                        }
-                        .frame(width: 16)
-                    } else {
-                        Image(systemName: isCurrent ? "play.circle.fill" : "play.circle")
-                            .foregroundColor(isCurrent ? .orange : .secondary)
-                            .frame(width: 16)
-                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(index). \(ep.title)")
                             .font(.subheadline)
@@ -732,27 +706,23 @@ struct EpisodeListSheet: View {
                         if isCurrent && player.duration > 0 && player.currentTime > 0 {
                             Text("听至 \(fmtClock(player.currentTime)) · \(Int(player.currentTime / player.duration * 100))%")
                                 .font(.caption2).foregroundColor(.orange)
-                        } else if isFinished && progress > 0 {
+                        } else if isFinished {
                             Text("已听完").font(.caption2).foregroundColor(.green)
                         } else if progress > 0 {
                             Text("已听 \(fmtClock(progress))").font(.caption2).foregroundColor(.secondary)
                         }
                     }
                     Spacer()
+                    // 当前集右侧小喇叭（对齐官方「正在播」标识）
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill").foregroundColor(.orange).frame(width: 16)
+                    }
                 }
             }
             .buttonStyle(.plain)
-            if !downloaded.contains(ep.url) {
-                Button { Task { await download(ep, item: item) } } label: {
-                    Image(systemName: "arrow.down.circle").foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Image(systemName: "arrow.down.circle.fill").foregroundColor(.green)
-            }
         }
-        .padding(.vertical, 2)
-        .listRowBackground(isCurrent ? Color.orange.opacity(0.10) : nil)
+        .padding(.vertical, 4)
+        .listRowBackground(isCurrent ? Color.orange.opacity(0.12) : nil)
     }
 
     private func fmtClock(_ t: TimeInterval) -> String {

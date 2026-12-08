@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.1.10"
+            version: "1.1.11"
         )
     }
 
@@ -172,4 +172,6 @@ extension Notification.Name {
     // 【v1.4.0】详情页「搜索其它源」携带预填关键词；「书签」跳到书签 Tab
     static let audiobookOpenSearchWithKeyword = Notification.Name("audiobook.openSearchWithKeyword")
     static let audiobookOpenBookmarks = Notification.Name("audiobook.openBookmarks")
+    // 【v1.1.11】半屏目录「详情页」：携带 LibraryItem.id，跳到书架对应书籍详情
+    static let audiobookOpenBookDetail = Notification.Name("audiobook.openBookDetail")
 }

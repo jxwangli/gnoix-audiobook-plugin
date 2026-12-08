@@ -8,6 +8,8 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
     public var book: SstsBook
     public var episodes: [SstsEpisode]
     public var episodeProgress: [String: TimeInterval]   // episodeURL -> 已播放秒数
+    /// 【v1.1.11】已听完的分集（对齐 5.8.1 目录里「已听完」标记）：播完一集即记入，跨会话保留
+    public var finishedEpisodes: Set<String> = []
     public var lastPlayedEpisodeURL: String
     public var addedAt: Date
     public var isFinished: Bool
@@ -24,13 +26,15 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
     }
 
     public init(sourceID: String, book: SstsBook, episodes: [SstsEpisode] = [],
-                episodeProgress: [String: TimeInterval] = [:], lastPlayedEpisodeURL: String = "",
+                episodeProgress: [String: TimeInterval] = [:], finishedEpisodes: Set<String> = [],
+                lastPlayedEpisodeURL: String = "",
                 addedAt: Date = Date(), isFinished: Bool = false,
                 category: String = "", lastPlayedAt: Date? = nil) {
         self.sourceID = sourceID
         self.book = book
         self.episodes = episodes
         self.episodeProgress = episodeProgress
+        self.finishedEpisodes = finishedEpisodes
         self.lastPlayedEpisodeURL = lastPlayedEpisodeURL
         self.addedAt = addedAt
         self.isFinished = isFinished
@@ -40,7 +44,7 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
 
     // 【v1.7.0】自定义解码：旧 library.json 缺 category/lastPlayedAt 时容错，避免整个书架丢失
     private enum CodingKeys: String, CodingKey {
-        case sourceID, book, episodes, episodeProgress, lastPlayedEpisodeURL, addedAt, isFinished, category, lastPlayedAt
+        case sourceID, book, episodes, episodeProgress, finishedEpisodes, lastPlayedEpisodeURL, addedAt, isFinished, category, lastPlayedAt
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,6 +52,7 @@ public struct LibraryItem: Codable, Identifiable, Hashable {
         book = try c.decode(SstsBook.self, forKey: .book)
         episodes = try c.decodeIfPresent([SstsEpisode].self, forKey: .episodes) ?? []
         episodeProgress = try c.decodeIfPresent([String: TimeInterval].self, forKey: .episodeProgress) ?? [:]
+        finishedEpisodes = try c.decodeIfPresent(Set<String>.self, forKey: .finishedEpisodes) ?? []
         lastPlayedEpisodeURL = try c.decodeIfPresent(String.self, forKey: .lastPlayedEpisodeURL) ?? ""
         addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
         isFinished = try c.decodeIfPresent(Bool.self, forKey: .isFinished) ?? false
@@ -119,6 +124,7 @@ public final class LibraryStore: ObservableObject {
         for (url, sec) in other.episodeProgress {
             main.episodeProgress[url] = max(main.episodeProgress[url] ?? 0, sec)
         }
+        main.finishedEpisodes.formUnion(other.finishedEpisodes)
         if other.episodes.count > main.episodes.count { main.episodes = other.episodes }
         let ot = other.lastPlayedAt ?? other.addedAt
         let mt = main.lastPlayedAt ?? main.addedAt
@@ -225,6 +231,27 @@ public final class LibraryStore: ObservableObject {
         }
     }
 
+    /// 【v1.1.11】标记某分集已听完（播完/片尾跳过后调用；按 episodeURL 兜底反查同名合并条目）
+    public func markEpisodeFinished(itemID: String, episodeURL: String) {
+        var found = items.firstIndex(where: { $0.id == itemID })
+        if found == nil {
+            found = items.firstIndex(where: { $0.episodes.contains { $0.url == episodeURL } })
+        }
+        guard let idx = found, !episodeURL.isEmpty else { return }
+        items[idx].finishedEpisodes.insert(episodeURL)
+        items[idx].episodeProgress[episodeURL] = items[idx].episodeProgress[episodeURL] ?? 0
+        items[idx].lastPlayedEpisodeURL = episodeURL
+        items[idx].lastPlayedAt = Date()
+        save()
+    }
+
+    /// 【v1.1.11】该分集是否已听完
+    public func isEpisodeFinished(itemID: String, episodeURL: String) -> Bool {
+        let it = items.first { $0.id == itemID }
+            ?? items.first { $0.episodes.contains { $0.url == episodeURL } }
+        return it?.finishedEpisodes.contains(episodeURL) ?? false
+    }
+
     /// 【v1.1.0】强制把节流中的进度落盘（暂停/切集/退出时调用，避免最后几秒丢失）
     public func flushProgress() {
         guard !lastSavedKey.isEmpty else { return }
@@ -295,6 +322,7 @@ public final class LibraryStore: ObservableObject {
     public func clearPlaybackRecords() {
         for i in items.indices {
             items[i].episodeProgress = [:]
+            items[i].finishedEpisodes = []
             items[i].lastPlayedEpisodeURL = ""
             items[i].lastPlayedAt = nil
         }

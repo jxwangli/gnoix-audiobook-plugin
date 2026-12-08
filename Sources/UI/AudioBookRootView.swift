@@ -102,6 +102,11 @@ public struct AudioBookRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
             selection = 0
         }
+        // 【v1.1.11】半屏目录「详情页」：收起播放页并切到书架，由 LibraryView 打开对应详情
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookDetail)) { _ in
+            player.isPlayerExpanded = false
+            selection = 0
+        }
     }
 
     /// 【v1.8.0】打开应用后自动播放：满足开关且当前没有在播放时，从最近播放的书断点续播。
