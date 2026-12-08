@@ -71,6 +71,11 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     /// 【v1.4.0】封面兜底：播放时若外部未给封面 URL，按书架书名异步搜索真实封面（对齐官方 CoverScraper）。
     /// 根因：guoguo/念音系书源仅在搜索/分类页返回封面，bookDetail 与自动续播链路封面为空 → 播放页显示"第"字占位。
     public var coverFallbackProvider: (@MainActor (_ itemID: String?) async -> String)?
+    /// 【v1.1.7】播放失败自动换源：直链下载/加载失败时调用，返回其他源的同集可播地址。
+    /// 由 AudioBookModule 注入，播放器保持与书源层解耦。
+    public var failoverProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?, _ title: String) async -> AutoNextEpisode?)?
+    /// 【v1.1.7】下一集预热：当前集开始播放后后台调用，预取下一集直链缓存，切集秒开。
+    public var prewarmProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?) async -> Void)?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -114,6 +119,14 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     public func play(url: String, title: String, headers: [String: String]? = nil,
                      itemID: String? = nil, episodeURL: String? = nil,
                      resumeAt: TimeInterval = 0, coverURL: String? = nil) {
+        play(url: url, title: title, headers: headers, itemID: itemID, episodeURL: episodeURL,
+             resumeAt: resumeAt, coverURL: coverURL, isFailoverRetry: false)
+    }
+
+    /// 内部实现：isFailoverRetry 标记本次是否为「换源重试」，防止失败换源无限递归。
+    private func play(url: String, title: String, headers: [String: String]?,
+                      itemID: String?, episodeURL: String?, resumeAt: TimeInterval,
+                      coverURL: String?, isFailoverRetry: Bool) {
         // 同一集续播不重载
         if url == currentURL, let player, resumeAt == 0, !isBuffering {
             player.play()
@@ -175,11 +188,35 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 guard gen == self.playGeneration else { return }   // 已被新的一集取代
                 self.isBuffering = false
                 guard let local else {
-                    self.currentTitle = "音频加载失败：\(title)"
                     AudioFileCache.onLog?("[播放] 音频下载失败 \(title)")
+                    // 【v1.1.7】播放失败自动换源：仅在首次失败时尝试，拿到其他源同集地址则无缝重试。
+                    if !isFailoverRetry, let provider = self.failoverProvider {
+                        self.currentTitle = "正在切换音源… \(title)"
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            guard let alt = await provider(itemID, episodeURL, title) else {
+                                self.currentTitle = "音频加载失败：\(title)"
+                                return
+                            }
+                            AudioFileCache.onLog?("[换源] \(title) → 源 \(alt.sourceID)")
+                            self.play(url: alt.url, title: alt.title, headers: alt.headers,
+                                      itemID: alt.itemID, episodeURL: alt.episodeURL,
+                                      resumeAt: alt.resumeAt, coverURL: alt.coverURL,
+                                      isFailoverRetry: true)
+                        }
+                    } else {
+                        self.currentTitle = "音频加载失败：\(title)"
+                    }
                     return
                 }
                 self.startLocalPlayback(localURL: local, title: title, resumeAt: effectiveResume)
+                // 【v1.1.7】下一集预热：当前集起播后后台预取下一集直链，切集秒开。
+                if let prewarm = self.prewarmProvider {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.currentURL == url else { return }
+                        await prewarm(itemID, episodeURL)
+                    }
+                }
             }
         }
     }
@@ -229,6 +266,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 Task { @MainActor in
                     self.currentTitle = "播放失败：\(title)"
                     AudioFileCache.onLog?("[播放] AVPlayerItem失败 \(item.error?.localizedDescription ?? "")")
+                    // 【v1.1.7】记录当前源失败（用于健康统计/自动禁用）
+                    let sid = self.currentSourceID
+                    if !sid.isEmpty { SourceRegistry.shared.recordFailure(sourceID: sid, reason: "AVPlayer解码失败") }
                 }
             }
         }
@@ -278,11 +318,14 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private func effectiveSkipSeconds(kind: String) -> TimeInterval {
         let global = kind == "intro" ? AppSettingsStore.shared.skipIntro : AppSettingsStore.shared.skipOutro
         var single = -1
+        var remembered = -1
         if let itemID = currentItemID {
             let pref = BookPrefsStore.shared.pref(for: itemID)
             single = kind == "intro" ? pref.skipIntro : pref.skipOutro
+            // 【v1.1.7】优先用「按剧集记住」的位置（在上一集点「设当前为片头/片尾」时标记）
+            remembered = kind == "intro" ? pref.introMark : pref.outroFromEnd
         }
-        let seconds = single >= 0 ? single : global
+        let seconds = remembered >= 0 ? remembered : (single >= 0 ? single : global)
         return TimeInterval(max(0, seconds))
     }
 
