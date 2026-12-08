@@ -168,9 +168,20 @@ jobs:
                   except Exception:
                       time.sleep(4)
               raise RuntimeError("retry exhausted " + path)
-          pkg = "AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin"
+          import io, zipfile, os as _os
+          pkg_dir = "AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin"
           ver = json.load(open("AudioBookPlugin/manifest.json"))["version"]
-          raw = open(pkg, "rb").read()
+          # pack.sh 产物可能是目录（framework+manifest）或单个 zip 文件，统一打成 zip
+          buf = io.BytesIO()
+          if _os.path.isdir(pkg_dir):
+              with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                  for root, dirs, files in _os.walk(pkg_dir):
+                      for fn in files:
+                          fp = _os.path.join(root, fn)
+                          zf.write(fp, _os.path.relpath(fp, pkg_dir))
+          else:
+              buf.write(open(pkg_dir, "rb").read())
+          raw = buf.getvalue()
           print(f"同步 v{ver}, 产物 {len(raw)} 字节", flush=True)
           assert len(raw) > 1_000_000, "产物文件过小，打包可能失败"
           # 确保 dist 分支存在
