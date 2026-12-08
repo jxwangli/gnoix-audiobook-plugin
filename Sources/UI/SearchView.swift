@@ -118,6 +118,12 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
         }
+        // 【v1.4.0】详情页「搜索其它源」：接收预填关键词并自动搜索
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenSearchWithKeyword)) { note in
+            if let kw = note.object as? String, !kw.isEmpty {
+                performSearch(keyword: kw)
+            }
+        }
     }
 
     private func performSearch(keyword: String? = nil) {
