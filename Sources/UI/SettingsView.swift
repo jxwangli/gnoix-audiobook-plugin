@@ -87,6 +87,25 @@ struct SettingsView: View {
                     }
                 }
 
+                // —— 【v1.1.7】书源健康 ——
+                Section("书源健康") {
+                    let failedCount = registry.failureRecords.values.filter { $0.failures > 0 }.count
+                    HStack {
+                        Text("连续失败的源")
+                        Spacer()
+                        Text("\(failedCount) 个 · 已停用 \(registry.disabledSourceIDs.count) 个")
+                            .font(.caption).foregroundColor(failedCount > 0 ? .orange : .secondary)
+                    }
+                    Stepper("连续失败 \(registry.autoDisableThreshold) 次自动停用",
+                            value: Binding(get: { registry.autoDisableThreshold },
+                                           set: { registry.autoDisableThreshold = $0 }), in: 2...20)
+                    Button { registry.clearFailureRecords() } label: {
+                        Label("清空失败统计", systemImage: "arrow.counterclockwise")
+                    }
+                    Text("播放/解析失败的源会被记录，达到阈值自动停用；重新可用后手动启用即清零。")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+
                 // —— 数据 ——
                 Section("数据") {
                     HStack {
@@ -123,7 +142,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.1.6").fontWeight(.semibold).foregroundColor(.orange)
+                        Text("1.1.7").fontWeight(.semibold).foregroundColor(.orange)
                     }
                 }
             }
