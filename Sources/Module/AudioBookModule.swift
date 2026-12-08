@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.1.2"
+            version: "1.1.7"
         )
     }
 
@@ -55,13 +55,32 @@ public final class AudioBookModule: GnoixModule {
             guard item.episodes.indices.contains(target) else { return nil }
             let next = item.episodes[target]
             guard let source = SourceRegistry.shared.source(byID: item.sourceID) else { return nil }
-            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: next.url) }.value
+            // 【v1.1.7】优先命中预热缓存（下一集切集秒开），未命中才现场解析
+            let info: SstsJSEngine.SstsAudioInfo
+            if delta > 0, let warmed = SourceSwitchService.shared.takePrewarmed(itemID: itemID, episodeURL: next.url) {
+                info = warmed
+            } else {
+                info = await Task.detached { source.engine.audioInfo(source, episodeUrl: next.url) }.value
+            }
+            // 解析成功清零当前源失败统计
+            if !info.url.isEmpty { SourceRegistry.shared.recordSuccess(sourceID: item.sourceID) }
             let pref = BookPrefsStore.shared.pref(for: itemID)
             let cover = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
             let resume = LibraryStore.shared.progress(for: itemID, episodeURL: next.url)
             return AutoNextEpisode(url: info.url, title: next.title, headers: info.headers,
                                    itemID: itemID, episodeURL: next.url, coverURL: cover,
                                    resumeAt: resume, speed: pref.speed, sourceID: item.sourceID)
+        }
+
+        // 【v1.1.7】播放失败自动换源 + 下一集预热
+        player.failoverProvider = { itemID, episodeURL, title in
+            let sid = itemID?.components(separatedBy: "||").first
+            if let sid, !sid.isEmpty { SourceRegistry.shared.recordFailure(sourceID: sid, reason: "播放失败: \(title)") }
+            return await SourceSwitchService.shared.switchSource(
+                itemID: itemID, episodeURL: episodeURL, title: title, excludeSourceID: sid)
+        }
+        player.prewarmProvider = { itemID, episodeURL in
+            await SourceSwitchService.shared.prewarmNext(itemID: itemID, episodeURL: episodeURL)
         }
         player.episodeContextProvider = { itemID, episodeURL in
             guard let itemID, let episodeURL,
