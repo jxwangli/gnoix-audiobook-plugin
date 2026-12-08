@@ -228,12 +228,12 @@ struct PlayerView: View {
     }
     private var isInShelf: Bool {
         guard let it = currentLibraryItem else { return false }
-        return library.contains(sourceID: it.sourceID, bookURL: it.book.bookUrl)
+        return library.containsTitle(it.book.title)
     }
-    /// 【v1.1.4】红心：在书架则移除，否则重新加入（播放即入库，这里主要做视觉切换）
+    /// 【v1.1.5】红心：在书架则移除，否则重新加入（按书名判断，与去重口径一致）
     private func toggleShelf() {
         guard let it = currentLibraryItem else { return }
-        if library.contains(sourceID: it.sourceID, bookURL: it.book.bookUrl) {
+        if library.containsTitle(it.book.title) {
             library.remove(it)
         } else {
             library.addOrUpdate(sourceID: it.sourceID, book: it.book, episodes: it.episodes)
