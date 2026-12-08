@@ -79,7 +79,54 @@ public final class LibraryStore: ObservableObject {
     private func load() {
         guard let fileURL, let data = try? Data(contentsOf: fileURL),
               let list = try? JSONDecoder().decode([LibraryItem].self, from: data) else { return }
-        self.items = list
+        // 【v1.1.5】按书名合并同名条目：历史版本/多源收藏会在书架堆多条同名书。
+        // 合并后写回磁盘，之后收藏同名只更新主条目，不再新增。
+        let merged = dedupByTitle(list)
+        self.items = merged
+        if merged.count != list.count { save() }
+    }
+
+    /// 规范化书名：忽略空白与大小写差异（"穿进 赛博" == "穿进赛博"）
+    private func normalizedTitle(_ s: String) -> String {
+        String(s.filter { !$0.isWhitespace }.lowercased())
+    }
+
+    /// 按书名去重：优先保留有播放进度/最近播放的条目作主条目，
+    /// 其余同名条目的进度取并集(取较大值)、目录取最全，避免进度与集数丢失。
+    private func dedupByTitle(_ list: [LibraryItem]) -> [LibraryItem] {
+        let sorted = list.sorted { a, b in
+            let ap = a.episodeProgress.values.contains { $0 > 0 }
+            let bp = b.episodeProgress.values.contains { $0 > 0 }
+            if ap != bp { return ap }          // 有进度的优先做主条目
+            let at = a.lastPlayedAt ?? a.addedAt
+            let bt = b.lastPlayedAt ?? b.addedAt
+            return at > bt                      // 其次最近播放/加入的优先
+        }
+        var result: [LibraryItem] = []
+        for item in sorted {
+            let key = normalizedTitle(item.book.title)
+            if let idx = result.firstIndex(where: { normalizedTitle($0.book.title) == key }) {
+                merge(item, into: &result[idx])
+            } else {
+                result.append(item)
+            }
+        }
+        return result.sorted { $0.addedAt > $1.addedAt }  // 书架默认按加入时间倒序
+    }
+
+    /// 把 other 合并进 main：进度取并集较大值、目录取更全、最近播放取更新
+    private func merge(_ other: LibraryItem, into main: inout LibraryItem) {
+        for (url, sec) in other.episodeProgress {
+            main.episodeProgress[url] = max(main.episodeProgress[url] ?? 0, sec)
+        }
+        if other.episodes.count > main.episodes.count { main.episodes = other.episodes }
+        let ot = other.lastPlayedAt ?? other.addedAt
+        let mt = main.lastPlayedAt ?? main.addedAt
+        if ot > mt {
+            main.lastPlayedAt = other.lastPlayedAt ?? other.addedAt
+            main.lastPlayedEpisodeURL = other.lastPlayedEpisodeURL
+        }
+        main.isFinished = main.isFinished || other.isFinished
     }
 
     private func save() {
@@ -98,16 +145,32 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func addOrUpdate(sourceID: String, book: SstsBook, episodes: [SstsEpisode]) {
-        let key = "\(sourceID)||\(book.bookUrl)"
-        if let idx = items.firstIndex(where: { $0.id == key }) {
-            items[idx].book = book
-            items[idx].episodes = episodes
+        // 【v1.1.5】按书名合并：同名书不再因 sourceID/bookUrl 不同新增多条。
+        // 命中同名条目时只更新 book 简介/封面与目录，**不改 sourceID/bookUrl/id**，
+        // 避免播放器的 currentItemID 失效导致进度写不进去。
+        let titleKey = normalizedTitle(book.title)
+        if let idx = items.firstIndex(where: { normalizedTitle($0.book.title) == titleKey }) {
+            var merged = items[idx].book
+            // 保留主条目的 bookUrl，仅补齐简介/封面/作者等展示字段
+            if book.intro.isEmpty == false { merged.intro = book.intro }
+            if book.coverUrl.isEmpty == false { merged.coverUrl = book.coverUrl }
+            if book.author.isEmpty == false { merged.author = book.author }
+            if book.artist.isEmpty == false { merged.artist = book.artist }
+            if book.status.isEmpty == false { merged.status = book.status }
+            items[idx].book = merged
+            if episodes.count >= items[idx].episodes.count { items[idx].episodes = episodes }
         } else {
             var item = LibraryItem(sourceID: sourceID, book: book)
             item.episodes = episodes
             items.insert(item, at: 0)
         }
         save()
+    }
+
+    /// 【v1.1.5】按书名判断是否在书架（兼容旧签名：sourceID+bookURL 精确匹配仍优先）
+    public func containsTitle(_ title: String) -> Bool {
+        let key = normalizedTitle(title)
+        return items.contains { normalizedTitle($0.book.title) == key }
     }
 
     public func remove(_ item: LibraryItem) {
@@ -129,7 +192,11 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func progress(for itemID: String, episodeURL: String) -> TimeInterval {
-        items.first { $0.id == itemID }?.episodeProgress[episodeURL] ?? 0
+        // 【v1.1.5】精确 id 优先，episodeURL 兜底（同名合并跨源场景）
+        if let exact = items.first(where: { $0.id == itemID }) {
+            return exact.episodeProgress[episodeURL] ?? 0
+        }
+        return items.first { $0.episodes.contains { $0.url == episodeURL } }?.episodeProgress[episodeURL] ?? 0
     }
 
     /// 【v1.4.0】章节行「已听完」标记：整本标记完成。
@@ -138,7 +205,13 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func setProgress(itemID: String, episodeURL: String, seconds: TimeInterval) {
-        guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+        // 【v1.1.5】精确 id 优先；同名合并后 id 可能变化，用 episodeURL 兜底反查主条目，
+        // 保证从任意书源播放同名书，进度都能写回合并后的那一条。
+        var found = items.firstIndex(where: { $0.id == itemID })
+        if found == nil {
+            found = items.firstIndex(where: { $0.episodes.contains { $0.url == episodeURL } })
+        }
+        guard let idx = found else { return }
         items[idx].episodeProgress[episodeURL] = seconds
         items[idx].lastPlayedEpisodeURL = episodeURL
         items[idx].lastPlayedAt = Date()   // 【v1.7.0】最近播放排序
