@@ -177,6 +177,9 @@ jobs:
           NEW_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
             -d "{\"message\":\"dist: v$VER\",\"tree\":\"$NEW_TREE\",\"parents\":[\"$DIST_SHA\"]}" \
             "$API/git/commits" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
-          curl -s -X PATCH -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-            -d "{\"sha\":\"$NEW_COMMIT\"}" "$API/git/ref/heads/dist" >/dev/null
+          HTTP=$(curl -s -X PATCH -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
+            -o /tmp/patch_resp.json -w "%{http_code}" \
+            -d "{\"sha\":\"$NEW_COMMIT\"}" "$API/git/refs/heads/dist")
+          echo "PATCH dist HTTP=$HTTP resp=$(cat /tmp/patch_resp.json | head -c 200)"
+          if [ "$HTTP" != "200" ]; then echo "❌ dist 同步失败"; exit 1; fi
           echo "✅ 已同步到 dist 分支：AudioBookPlugin_v$VER.gnoixplugin"
