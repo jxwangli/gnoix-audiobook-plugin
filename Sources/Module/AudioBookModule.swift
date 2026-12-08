@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.1.1"
+            version: "1.1.2"
         )
     }
 
@@ -40,6 +40,7 @@ public final class AudioBookModule: GnoixModule {
         ListenStatsStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         RadioStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         LocalFilesStore.shared.configure(dataDirectory: context.storage.dataDirectory)
+        DownloadStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
 
         // 【v1.8.0】注入「下一集」解析器：从书架当前书的 episodes 找到下一集，解析音频地址并播放。
@@ -130,7 +131,8 @@ final class AudioBookEnvironmentProvider: NSObject, GnoixModuleEnvironmentProvid
             ("audiobook.bookPrefs", BookPrefsStore.shared),
             ("audiobook.listenStats", ListenStatsStore.shared),
             ("audiobook.radios", RadioStore.shared),
-            ("audiobook.localFiles", LocalFilesStore.shared)
+            ("audiobook.localFiles", LocalFilesStore.shared),
+            ("audiobook.downloads", DownloadStore.shared)
         ]
     }
 }
