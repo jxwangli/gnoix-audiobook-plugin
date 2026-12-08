@@ -17,6 +17,9 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     public static let shared = WebViewSniffer()
 
     private var webView: WKWebView?
+    // 【v1.1.6】串行锁：40 个源的搜索并发调用 render/sniff，必须互斥使用同一套
+    // WKWebView + semaphore + candidates，否则互相 drain 信号、抢 load、并发 call JSValue 导致崩溃。
+    private let renderLock = NSRecursiveLock()
     private let candidatesLock = NSLock()
     private var candidates: [String] = []
     // 复用 semaphore，调用前 drain 掉上次可能滞留的 signal
@@ -32,16 +35,21 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
 
     // MARK: - WebView 生命周期（必须在主线程创建）
 
-    private func ensureWebView() -> WKWebView {
+    /// 【v1.1.6】返回可选：主线程忙时超时返回 nil 而不是强制解包崩溃（signal 5 / SIGTRAP）。
+    /// 调用方 load/evaluate 必须处理 nil，安全降级为空结果。
+    private func ensureWebView() -> WKWebView? {
         if Thread.isMainThread { return createIfNeeded() }
         // 用 main.async + semaphore 等待，避免 main.sync 在「主线程持有 jsQueue.sync」时死锁。
-        var result: WKWebView!
+        var result: WKWebView?
         let sema = DispatchSemaphore(value: 0)
         DispatchQueue.main.async {
             result = self.createIfNeeded()
             sema.signal()
         }
-        _ = sema.wait(timeout: .now() + 5)
+        if sema.wait(timeout: .now() + 5) == .timedOut {
+            self.onLogFast?("[渲染] WebView创建超时(主线程忙)，安全跳过")
+            return nil
+        }
         return result
     }
 
@@ -134,7 +142,7 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
 
     /// 同步加载页面（超时返回 false）
     private func load(_ url: String, desktop: Bool, timeout: TimeInterval) -> Bool {
-        let web = ensureWebView()
+        guard let web = ensureWebView() else { return false }
         // guoguo 系列站（念音网/有听网/乐听吧…）的播放页有一段跳转脚本：
         // 检测到手机 UA 就 window.location 跳到 m.ting15.com，那里没有桌面版 jPlayer，
         // 导致 audio() 的 parse 找不到 #jp_audio_0，播放地址为空→0:00。
@@ -160,7 +168,7 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
 
     /// 同步执行 JS 并返回结果
     private func evaluate(_ js: String, timeout: TimeInterval) -> Any? {
-        let web = ensureWebView()
+        guard let web = ensureWebView() else { return nil }
         drain(evalSema)
         evalResult = nil
         DispatchQueue.main.async {
@@ -179,6 +187,13 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     ///   - scriptJS: 每次执行的 JS（默认返回整页 HTML）
     ///   - parseJS: 处理 script 结果的 JS 函数（JSValue），返回 null 表示继续等待
     public func render(url: String, desktop: Bool, scriptJS: String?, parse: JSValue?, timeout: TimeInterval) -> String {
+        // 【v1.1.6】串行化：并发搜索时多源同时 render，WebView/信号量不可重入。
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        return renderLocked(url: url, desktop: desktop, scriptJS: scriptJS, parse: parse, timeout: timeout)
+    }
+
+    private func renderLocked(url: String, desktop: Bool, scriptJS: String?, parse: JSValue?, timeout: TimeInterval) -> String {
         // ===== 纯 HTTP 快速通道（针对 guoguo 系 CMS：念音网/有听网/乐听吧/米听书/囧贼…）=====
         // 这些站的 audio() 用 host.render + parse 找 #jp_audio_0，但站点靠 JS 异步请求拿音频地址，
         // WKWebView 在这种宿主环境里经常渲染不出（[渲染] 空），导致 0:00。
@@ -454,6 +469,13 @@ public final class WebViewSniffer: NSObject, WKScriptMessageHandler, WKNavigatio
     ///   - validateJS: 判定候选地址的 JS 函数（JSValue）；nil 时按扩展名默认判定
     ///   - scriptJS: 可选的触发播放脚本
     public func sniff(url: String, desktop: Bool, validate: JSValue?, scriptJS: String?, timeout: TimeInterval) -> String {
+        // 【v1.1.6】与 render 共用串行锁，避免并发踩踏 WebView。
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        return sniffLocked(url: url, desktop: desktop, validate: validate, scriptJS: scriptJS, timeout: timeout)
+    }
+
+    private func sniffLocked(url: String, desktop: Bool, validate: JSValue?, scriptJS: String?, timeout: TimeInterval) -> String {
         guard load(url, desktop: desktop, timeout: timeout) else { return "" }
         if let scriptJS, !scriptJS.isEmpty {
             _ = evaluate(scriptJS, timeout: min(3, timeout))
