@@ -354,8 +354,8 @@ struct SourceBookDetailView: View {
                 Button {
                     library.addOrUpdate(sourceID: sourceID, book: withCover(book), episodes: episodes)
                 } label: {
-                    Image(systemName: library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? "heart.fill" : "heart")
-                        .foregroundColor(library.contains(sourceID: sourceID, bookURL: book.bookUrl) ? .orange : .primary)
+                    Image(systemName: library.containsTitle(book.title) ? "heart.fill" : "heart")
+                        .foregroundColor(library.containsTitle(book.title) ? .orange : .primary)
                 }
                 // 【v1.4.0】官方「更多菜单」
                 Menu {
