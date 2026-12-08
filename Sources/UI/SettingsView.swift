@@ -11,6 +11,9 @@ struct SettingsView: View {
     @State private var showClearConfirm = false
     @State private var showClearRecordsConfirm = false
     @State private var cacheSize: Double = 0
+    // 【v1.1.9】书源主动测活状态
+    @State private var isProbing = false
+    @State private var probeResults: [SourceRegistry.ProbeResult] = []
 
     var body: some View {
         NavigationStack {
@@ -102,7 +105,41 @@ struct SettingsView: View {
                     Button { registry.clearFailureRecords() } label: {
                         Label("清空失败统计", systemImage: "arrow.counterclockwise")
                     }
-                    Text("播放/解析失败的源会被记录，达到阈值自动停用；重新可用后手动启用即清零。")
+                    // 【v1.1.9】主动批量测活：并发搜索所有启用源，实时显示每个源可用状态
+                    Button {
+                        guard !isProbing else { return }
+                        isProbing = true
+                        probeResults = []
+                        Task { @MainActor in
+                            await registry.probeAll(onResult: { result in
+                                probeResults.append(result)
+                            }, onFinish: {
+                                isProbing = false
+                            })
+                        }
+                    } label: {
+                        Label(isProbing ? "测活中…" : "一键测活所有源", systemImage: "waveform.path.ecg")
+                    }
+                    .disabled(isProbing)
+                    if !probeResults.isEmpty {
+                        let okCount = probeResults.filter { $0.ok }.count
+                        HStack {
+                            Text("测活完成：\(okCount)/\(probeResults.count) 个可用")
+                            Spacer()
+                            Button("收起") { probeResults = [] }.font(.caption)
+                        }
+                        ForEach(probeResults.sorted { (a, b) in a.ok == b.ok ? false : a.ok }) { r in
+                            HStack {
+                                Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .foregroundColor(r.ok ? .green : .red)
+                                Text(r.name).font(.caption).lineLimit(1)
+                                Spacer()
+                                Text(r.ok ? "\(r.count) 本" : "无结果")
+                                    .font(.caption2).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    Text("播放/解析失败的源会被记录，达到阈值自动停用；重新可用后手动启用即清零。测活会用通用关键词并发搜索每个源。")
                         .font(.caption2).foregroundColor(.secondary)
                 }
 
@@ -142,7 +179,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.1.8").fontWeight(.semibold).foregroundColor(.orange)
+                        Text("1.1.9").fontWeight(.semibold).foregroundColor(.orange)
                     }
                 }
             }

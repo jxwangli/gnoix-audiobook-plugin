@@ -188,7 +188,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.8 · 新增后台播放(锁屏信息/媒体键/切后台保活); 播放失败自动换源/下一集预热/源失败统计自动禁用/一键换源; 修复搜索并发崩溃; 书架按书名合并同名; 对齐5.8.1真图")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.9 · 新增书源主动批量测活; 后台播放(锁屏信息/媒体键/切后台保活); 播放失败自动换源/下一集预热/源失败统计自动禁用/一键换源; 修复搜索并发崩溃; 书架按书名合并同名; 对齐5.8.1真图")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
@@ -351,5 +351,37 @@ public final class SourceRegistry: ObservableObject {
         }
         _ = totalSources
         onFinish?()
+    }
+
+    // MARK: - 【v1.1.9】主动批量测活（对齐官方 NovelPlugin.HealthProbeSessionManager）
+
+    /// 单个源的测活结果
+    public struct ProbeResult: Identifiable {
+        public let id: String
+        public let name: String
+        public let ok: Bool
+        public let count: Int
+        public init(id: String, name: String, ok: Bool, count: Int) {
+            self.id = id; self.name = name; self.ok = ok; self.count = count
+        }
+    }
+
+    /// 并发探测所有启用源：用一个通用关键词搜索，能返回结果即视为可用。
+    /// 复用 aggregateSearch 的独立引擎并发基座，避免坏源串行拖慢；每个源完成即回写成功/失败统计。
+    public func probeAll(keyword: String = "有声",
+                         onResult: (@MainActor (ProbeResult) -> Void)? = nil,
+                         onFinish: (@MainActor () -> Void)? = nil) async {
+        await aggregateSearch(keywords: keyword, page: 1, onOutcome: { outcome in
+            let ok = !outcome.failed
+            if ok {
+                self.recordSuccess(sourceID: outcome.source.id)
+            } else {
+                self.recordFailure(sourceID: outcome.source.id, reason: "测活无结果")
+            }
+            onResult?(ProbeResult(id: outcome.source.id, name: outcome.source.name,
+                                  ok: ok, count: outcome.count))
+        }, onFinish: {
+            onFinish?()
+        })
     }
 }
