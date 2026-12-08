@@ -81,6 +81,7 @@ public struct AudioBookRootView: View {
             listenStats.configure(dataDirectory: context.storage.dataDirectory)
             radios.configure(dataDirectory: context.storage.dataDirectory)
             localFiles.configure(dataDirectory: context.storage.dataDirectory)
+            DownloadStore.shared.configure(dataDirectory: context.storage.dataDirectory)
             CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
             // 【v1.7.0】注入缓存上限（MB→字节）
             AudioFileCache.limitBytes = settings.cacheLimitMB > 0 ? Int64(settings.cacheLimitMB) * 1024 * 1024 : 0
