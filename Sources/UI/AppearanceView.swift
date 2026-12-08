@@ -47,6 +47,22 @@ struct AppearanceView: View {
                 }
                 .pickerStyle(.segmented)
             }
+
+            // 【v1.1.7】播放页皮肤（对齐官方播放器皮肤切换）
+            Section("播放页皮肤") {
+                Picker("皮肤", selection: Binding(
+                    get: { settings.playerSkin },
+                    set: { settings.setPlayerSkin($0) }
+                )) {
+                    Text("封面光晕").tag(0)
+                    Text("深空蓝").tag(1)
+                    Text("暖阳棕").tag(2)
+                    Text("墨绿").tag(3)
+                }
+                .pickerStyle(.segmented)
+                Text("「封面光晕」随封面取色；其余为固定配色，切换后立即在播放页生效。")
+                    .font(.caption2).foregroundColor(.secondary)
+            }
         }
         .navigationTitle("外观")
     }
@@ -62,13 +78,13 @@ struct AboutView: View {
                     Image(systemName: "headphones.circle.fill").font(.system(size: 44)).foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("听书").font(.title3.bold())
-                        Text("版本 1.1.2").font(.caption).foregroundColor(.secondary)
+                        Text("版本 1.1.7").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("本次更新") {
-                Text("• v1.1.2：已下载页对齐官方——只显示主动下载的章节(书名+章节名)，播放缓存不再混入；搜索页加版本水印\n• v1.1.1：搜索页对齐官方——大标题\"搜索\" + 按源白色圆角卡片分组(带>箭头) + 需验证警示条 + 恢复简介/调大封面\n• v1.4.0：播放封面兜底搜索(修复\"第\"字占位) + 选集分段/已听完/听至进度 + 详情页更多菜单\n• v1.4.0：更换封面/刷新章节/搜索其它源/书签/下载全部/按区间下载\n• v1.3.0：收听统计近 7 天柱状图 + 播放页封面光晕 + 点击放大\n• 自动播放下一集 / 上一集下一集 / 片头片尾 / 续播回退 / 跳过静音\n• 书架二级 tab（书架/最近播放/书签/已下载）+ 分类管理\n• 详情页对齐官方：开始播放 / 作者演播状态 / 来源胶囊 / 分段标签 / 每集下载\n• 发现页：作者·播者 + 状态、实心分类胶囊\n• 真实封面（多 Referer 重试 + 搜索兜底，对齐 CoverScraper）\n• 搜索页：源筛选 / 结果统计 / 需验证标记 / 搜索历史\n• 迷你播放条悬浮避让底部页签\n• 下载/本地文件/电台/账号/外观/单书设置/选集")
+                Text("• v1.1.7：借鉴官方三插件补齐——播放失败自动换源 / 下一集音频预热 / 源失败统计+自动禁用 / 一键换源 / 播放队列 / 播放器皮肤 / 按剧集记住片头尾；书架胶囊描边对齐\n• v1.1.6：修复搜索并发崩溃(SIGTRAP)——WebView串行锁+超时安全降级\n• v1.1.5：书架按书名合并同名，进度并集/最近播放优先，不再堆重复\n• v1.1.4：播放页对齐官方——来源名标题/大封面/书名副标题/集数胶囊/已在书架/五键控制/片头尾\n• v1.1.3：搜索页对齐官方——平铺列表+橙色源徽章+验证胶囊+搜索进度，去大标题\n• v1.1.2：已下载页只显示主动下载章节，播放缓存不再混入\n• 自动播放下一集 / 上一集下一集 / 续播回退 / 跳过静音\n• 书架二级 tab（书架/最近播放/书签/已下载）+ 分类管理\n• 详情页：开始播放 / 作者演播状态 / 来源胶囊 / 分段标签 / 每集下载\n• 真实封面（多 Referer 重试 + 搜索兜底，对齐 CoverScraper）\n• 下载/本地文件/电台/账号/外观/单书设置/统计")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("功能说明") {
