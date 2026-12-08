@@ -120,7 +120,11 @@ struct SettingsView: View {
                     NavigationLink { AboutView() } label: {
                         Label("关于与更新说明", systemImage: "info.circle")
                     }
-                    HStack { Text("版本"); Spacer(); Text("1.1.1").foregroundColor(.secondary) }
+                    HStack {
+                        Text("版本")
+                        Spacer()
+                        Text("1.1.2").fontWeight(.semibold).foregroundColor(.orange)
+                    }
                 }
             }
             .navigationTitle("设置")
