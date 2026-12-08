@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.3.0"
+            version: "1.4.0"
         )
     }
 
@@ -69,6 +69,24 @@ public final class AudioBookModule: GnoixModule {
                 return (0, 0, false)
             }
             return (idx + 1, item.episodes.count, idx + 1 < item.episodes.count)
+        }
+
+        // 【v1.4.0】封面兜底：书架无封面时按书名搜索真实封面（对齐官方 CoverScraper）。
+        // guoguo/念音系书源只在 search/categoryPage 的 img.absUrl('src') 返回封面，
+        // bookDetail 与「打开应用自动播放」续播链路封面为空，播放页会显示首字占位。
+        player.coverFallbackProvider = { itemID in
+            guard let itemID,
+                  let item = LibraryStore.shared.items.first(where: { $0.id == itemID }),
+                  let source = SourceRegistry.shared.source(byID: item.sourceID) else { return "" }
+            let title = item.book.title
+            guard !title.isEmpty else { return "" }
+            return await Task.detached {
+                let res = source.engine.search(source, keywords: title, page: 1)
+                if let exact = res.books.first(where: { $0.bookUrl == item.book.bookUrl && !$0.coverUrl.isEmpty }) {
+                    return exact.coverUrl
+                }
+                return res.books.first(where: { !$0.coverUrl.isEmpty })?.coverUrl ?? ""
+            }.value
         }
 
         // 注入本地音频缓存日志：宿主日志 + 插件调试页日志双通道，便于真机验证下载链路
@@ -130,4 +148,7 @@ final class AudioBookSurfaceProvider: NSObject, GnoixModuleSurfaceProviding {
 extension Notification.Name {
     static let audiobookOpenSearch = Notification.Name("audiobook.openSearch")
     static let audiobookOpenHistory = Notification.Name("audiobook.openHistory")
+    // 【v1.4.0】详情页「搜索其它源」携带预填关键词；「书签」跳到书签 Tab
+    static let audiobookOpenSearchWithKeyword = Notification.Name("audiobook.openSearchWithKeyword")
+    static let audiobookOpenBookmarks = Notification.Name("audiobook.openBookmarks")
 }
