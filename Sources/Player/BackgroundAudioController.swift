@@ -32,10 +32,9 @@ final class BackgroundAudioController {
     /// options 不设 .mixWithOthers —— 独占音频，后台锁屏才稳定，也避免被宿主静音保活混音策略影响。
     func activateAudioSessionIfNeeded() {
         let session = AVAudioSession.sharedInstance()
-        if !session.isActive {
-            try? session.setCategory(.playback, mode: .default)
-            try? session.setActive(true, options: [])
-        }
+        // 幂等：重复设置 category / 激活会话是安全的（对齐官方 activateAudioSessionIfNeeded）
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true, options: [])
     }
 
     // MARK: - 2. 后台保活
