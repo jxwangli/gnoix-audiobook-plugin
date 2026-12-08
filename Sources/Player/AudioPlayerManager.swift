@@ -68,6 +68,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     public var adjacentProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?, _ delta: Int) async -> AutoNextEpisode?)?
     /// 【v1.8.0】当前集播放上下文（第几集/共几集），由 provider 播放下一集时回填，供 UI 显示
     public var episodeContextProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?) -> (index: Int, count: Int, hasNext: Bool))?
+    /// 【v1.4.0】封面兜底：播放时若外部未给封面 URL，按书架书名异步搜索真实封面（对齐官方 CoverScraper）。
+    /// 根因：guoguo/念音系书源仅在搜索/分类页返回封面，bookDetail 与自动续播链路封面为空 → 播放页显示"第"字占位。
+    public var coverFallbackProvider: (@MainActor (_ itemID: String?) async -> String)?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -122,13 +125,29 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
         self.currentURL = url
         self.currentTitle = "缓冲中… \(title)"
-        if let coverURL { self.currentCoverURL = coverURL }
+        if let coverURL, !coverURL.isEmpty {
+            self.currentCoverURL = coverURL
+        } else if let itemID, itemID != self.currentItemID {
+            // 换书且无封面：先清空上一本封面，避免串图；随后异步兜底搜索
+            self.currentCoverURL = ""
+        }
         self.headers = headers
         self.currentItemID = itemID
         self.currentEpisodeURL = episodeURL ?? url
         self.lastObservedTime = 0
         self.isBuffering = true
         self.endedTriggered = false
+
+        // 【v1.4.0】封面兜底：无封面时按书架书名异步搜索真实封面，回写 currentCoverURL。
+        // 只在本次 play 的 URL 仍是当前 URL 时应用，避免快速切集串图。
+        if self.currentCoverURL.isEmpty, let provider = self.coverFallbackProvider, let itemID {
+            Task { @MainActor [weak self] in
+                let found = await provider(itemID)
+                guard let self, self.currentItemID == itemID, !found.isEmpty, self.currentCoverURL.isEmpty else { return }
+                self.currentCoverURL = found
+                LibraryStore.shared.updateCover(itemID: itemID, coverURL: found)
+            }
+        }
 
         // 【v1.8.0】续播往回退：在设置中配置的秒数，让断点前几秒重新听
         let rewind = Double(max(0, AppSettingsStore.shared.resumeRewind))
