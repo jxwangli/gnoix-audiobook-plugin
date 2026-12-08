@@ -145,41 +145,51 @@ jobs:
         env:
           GH_TOKEN_FOR_DIST: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -e
-          PKG=AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin
-          VER=$(python3 -c "import json;print(json.load(open('AudioBookPlugin/manifest.json'))['version'])")
-          echo "同步 v$VER 到 dist 分支"
-          B64=$(base64 < "$PKG" | tr -d '\n')
-          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          AUTH="Authorization: token $GH_TOKEN_FOR_DIST"
-          ACC="Accept: application/vnd.github+json"
-          # 确保 dist 分支存在（基于当前 ref 建一个孤立提交）
-          if ! curl -s -H "$AUTH" -H "$ACC" "$API/git/ref/heads/dist" | grep -q '"ref"'; then
-            BASE_SHA="$GITHUB_SHA"
-            BASE_TREE=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/commits/$BASE_SHA" | python3 -c "import sys,json;print(json.load(sys.stdin)['tree']['sha'])")
-            EMPTY_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-              -d "{\"message\":\"init dist branch\",\"tree\":\"$BASE_TREE\",\"parents\":[\"$BASE_SHA\"]}" \
-              "$API/git/commits" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
-            curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-              -d "{\"ref\":\"refs/heads/dist\",\"sha\":\"$EMPTY_COMMIT\"}" "$API/git/refs" >/dev/null
-            echo "已创建 dist 分支"
-          fi
-          # 上传 blob（base64）
-          BLOB_SHA=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-            -d "{\"content\":\"$B64\",\"encoding\":\"base64\"}" "$API/git/blobs" \
-            | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
-          # 取 dist 当前 commit/tree
-          DIST_SHA=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/ref/heads/dist" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-          DIST_TREE=$(curl -s -H "$AUTH" -H "$ACC" "$API/git/commits/$DIST_SHA" | python3 -c "import sys,json;print(json.load(sys.stdin)['tree']['sha'])")
-          NEW_TREE=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-            -d "{\"base_tree\":\"$DIST_TREE\",\"tree\":[{\"path\":\"AudioBookPlugin_v$VER.gnoixplugin\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$BLOB_SHA\"}]}" \
-            "$API/git/trees" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
-          NEW_COMMIT=$(curl -s -X POST -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-            -d "{\"message\":\"dist: v$VER\",\"tree\":\"$NEW_TREE\",\"parents\":[\"$DIST_SHA\"]}" \
-            "$API/git/commits" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
-          HTTP=$(curl -s -X PATCH -H "$AUTH" -H "$ACC" -H "Content-Type: application/json" \
-            -o /tmp/patch_resp.json -w "%{http_code}" \
-            -d "{\"sha\":\"$NEW_COMMIT\"}" "$API/git/refs/heads/dist")
-          echo "PATCH dist HTTP=$HTTP resp=$(cat /tmp/patch_resp.json | head -c 200)"
-          if [ "$HTTP" != "200" ]; then echo "❌ dist 同步失败"; exit 1; fi
-          echo "✅ 已同步到 dist 分支：AudioBookPlugin_v$VER.gnoixplugin"
+          python3 - <<'PYEOF'
+          import json, base64, urllib.request, urllib.error, os, time, sys
+          token = os.environ["GH_TOKEN_FOR_DIST"]
+          repo  = os.environ["GITHUB_REPOSITORY"]
+          sha0  = os.environ["GITHUB_SHA"]
+          api   = f"https://api.github.com/repos/{repo}"
+          hdr = {"Authorization": f"token {token}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json", "User-Agent": "dist-sync"}
+          def req(method, path, body=None, retries=15):
+              data = json.dumps(body).encode() if body is not None else None
+              for i in range(retries):
+                  try:
+                      r = urllib.request.Request(api + path, data=data, headers=hdr, method=method)
+                      with urllib.request.urlopen(r, timeout=30) as resp:
+                          return json.load(resp)
+                  except urllib.error.HTTPError as e:
+                      if e.code in (502,503,504,429):
+                          time.sleep(4); continue
+                      err = e.read().decode()[:300]
+                      raise RuntimeError(f"{method} {path} HTTP {e.code}: {err}")
+                  except Exception:
+                      time.sleep(4)
+              raise RuntimeError("retry exhausted " + path)
+          pkg = "AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin"
+          ver = json.load(open("AudioBookPlugin/manifest.json"))["version"]
+          raw = open(pkg, "rb").read()
+          print(f"同步 v{ver}, 产物 {len(raw)} 字节", flush=True)
+          assert len(raw) > 1_000_000, "产物文件过小，打包可能失败"
+          # 确保 dist 分支存在
+          try:
+              req("GET", "/git/ref/heads/dist")
+          except Exception:
+              tree0 = req("GET", f"/git/commits/{sha0}")["tree"]["sha"]
+              c = req("POST", "/git/commits", {"message":"init dist","tree":tree0,"parents":[sha0]})
+              req("POST", "/git/refs", {"ref":"refs/heads/dist","sha":c["sha"]})
+              print("已创建 dist 分支", flush=True)
+          # 上传 blob（Python 读文件，绕过 shell 命令行长度限制）
+          blob = req("POST", "/git/blobs", {"content": base64.b64encode(raw).decode(), "encoding":"base64"})
+          print("blob", blob["sha"][:8], flush=True)
+          dist_sha = req("GET", "/git/ref/heads/dist")["object"]["sha"]
+          dist_tree = req("GET", f"/git/commits/{dist_sha}")["tree"]["sha"]
+          name = f"AudioBookPlugin_v{ver}.gnoixplugin"
+          new_tree = req("POST", "/git/trees", {"base_tree":dist_tree,
+              "tree":[{"path":name,"mode":"100644","type":"blob","sha":blob["sha"]}]})
+          nc = req("POST", "/git/commits", {"message":f"dist: v{ver}","tree":new_tree["sha"],"parents":[dist_sha]})
+          req("PATCH", "/git/refs/heads/dist", {"sha":nc["sha"]})
+          print(f"✅ 已同步到 dist 分支：{name}", flush=True)
+          PYEOF
