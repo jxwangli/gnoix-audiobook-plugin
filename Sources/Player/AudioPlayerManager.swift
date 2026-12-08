@@ -115,8 +115,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             // 【v1.1.8】后台播放：媒体键回调 + 切后台保活
             let bg = BackgroundAudioController.shared
             bg.onToggle = { [weak self] in self?.toggle() }
-            bg.onNext = { [weak self] in Task { @MainActor in self?.playAdjacent(delta: 1) } }
-            bg.onPrevious = { [weak self] in Task { @MainActor in self?.playAdjacent(delta: -1) } }
+            bg.onNext = { [weak self] in Task { @MainActor in await self?.playAdjacent(delta: 1) } }
+            bg.onPrevious = { [weak self] in Task { @MainActor in await self?.playAdjacent(delta: -1) } }
             bg.onSkipForward = { [weak self] sec in Task { @MainActor in await self?.skip(sec) } }
             bg.onSkipBackward = { [weak self] sec in Task { @MainActor in await self?.skip(-sec) } }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
