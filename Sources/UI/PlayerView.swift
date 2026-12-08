@@ -18,7 +18,16 @@ private struct AmbientGlow: View {
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.6), value: glow)
-        .task(id: coverURL) {
+        .task(id: "\(coverURL)-\(AppSettingsStore.shared.playerSkin)") {
+            // 【v1.1.7】播放页皮肤：非 0 用固定配色，不再取封面色
+            let skin = AppSettingsStore.shared.playerSkin
+            if skin != 0 {
+                let c: UIColor = skin == 1 ? UIColor(red: 0.12, green: 0.14, blue: 0.22, alpha: 1) // 深空蓝
+                    : skin == 2 ? UIColor(red: 0.35, green: 0.20, blue: 0.10, alpha: 1)             // 暖阳棕
+                    : UIColor(red: 0.08, green: 0.22, blue: 0.18, alpha: 1)                          // 墨绿
+                glow = Color(c).opacity(0.55)
+                return
+            }
             guard !coverURL.isEmpty else { return }
             let headers = registry.coverHeaders(sourceID: sourceID, coverURL: coverURL)
             guard let local = await CoverLoader.shared.ensureLocal(url: coverURL, headers: headers),
@@ -68,6 +77,9 @@ struct PlayerView: View {
     @State private var showBookmarks = false
     @State private var showEpisodes = false
     @State private var showSkip = false              // 【v1.1.4】片头尾设置
+    @State private var showSourceSwitch = false      // 【v1.1.7】换源面板
+    @State private var showQueue = false             // 【v1.1.7】播放队列
+    @State private var isSwitching = false
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
     @State private var coverExpanded = false   // 【v1.3.0】GestureCover：点击封面放大
@@ -182,6 +194,10 @@ struct PlayerView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 16) {
+                        // 【v1.1.7】一键换源：当前源播不了时切到其他书源的同名书继续播
+                        Button { showSourceSwitch = true } label: { Image(systemName: "arrow.triangle.swap") }
+                        // 【v1.1.7】播放队列
+                        Button { showQueue = true } label: { Image(systemName: "list.number") }
                         Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
                         Button { showEpisodes = true } label: { Image(systemName: "list.bullet") }
                     }
@@ -204,7 +220,29 @@ struct PlayerView: View {
                     .environmentObject(library)
                     .environmentObject(registry)
             }
-            .sheet(isPresented: $showSkip) { SkipIntroSheet().environmentObject(settings) }
+            .sheet(isPresented: $showSkip) {
+                SkipIntroSheet().environmentObject(settings).environmentObject(player)
+            }
+            // 【v1.1.7】换源面板：搜索其他书源的同名书，点选后切源继续播
+            .sheet(isPresented: $showSourceSwitch) {
+                SourceSwitchSheet(currentItemID: player.currentItemID,
+                                  currentEpisodeURL: player.currentEpisodeURL,
+                                  currentSourceID: player.currentSourceID) { alt in
+                    showSourceSwitch = false
+                    guard let alt else { return }
+                    isSwitching = true
+                    player.play(url: alt.url, title: alt.title, headers: alt.headers,
+                                itemID: alt.itemID, episodeURL: alt.episodeURL,
+                                resumeAt: alt.resumeAt, coverURL: alt.coverURL)
+                }
+                .environmentObject(registry)
+            }
+            // 【v1.1.7】播放队列
+            .sheet(isPresented: $showQueue) {
+                QueueSheet()
+                    .environmentObject(player)
+                    .environmentObject(library)
+            }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}
             }
@@ -284,7 +322,13 @@ private struct ToolButton: View {
 // MARK: - 片头尾（v1.1.4，对齐官方「片头尾」入口）
 struct SkipIntroSheet: View {
     @EnvironmentObject private var settings: AppSettingsStore
+    @EnvironmentObject private var player: AudioPlayerManager
     @Environment(\.dismiss) private var dismiss
+    private var itemID: String? { player.currentItemID }
+    private var currentSec: Int { Int(player.currentTime) }
+    private var outroFromEnd: Int { player.duration > 0 ? Int(player.duration - player.currentTime) : -1 }
+    private var pref: BookPreference { itemID.map { BookPrefsStore.shared.pref(for: $0) } ?? BookPreference() }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -302,8 +346,41 @@ struct SkipIntroSheet: View {
                         HStack { Text("片尾"); Spacer(); Text("\(settings.skipOutro) 秒").foregroundColor(.secondary) }
                     }
                 }
+                // 【v1.1.7】按剧集记住：在当前集播放到片头结束/片尾开始处点一下，后续集自动应用
+                Section(header: Text("按剧集记住（对齐官方「记住片头/片尾」）")) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("设当前位置为片头结束").font(.subheadline)
+                            Text(pref.introMark >= 0 ? "已记住：\(pref.introMark) 秒" : "当前 \(currentSec) 秒")
+                                .font(.caption2).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button("记住") {
+                            guard let itemID else { return }
+                            BookPrefsStore.shared.update(id: itemID) { $0.introMark = currentSec }
+                        }.buttonStyle(.bordered)
+                    }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("设当前位置为片尾开始").font(.subheadline)
+                            Text(pref.outroFromEnd >= 0 ? "已记住：结尾前 \(pref.outroFromEnd) 秒" : "距结尾 \(outroFromEnd) 秒")
+                                .font(.caption2).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button("记住") {
+                            guard let itemID else { return }
+                            BookPrefsStore.shared.update(id: itemID) { $0.outroFromEnd = max(0, outroFromEnd) }
+                        }.buttonStyle(.bordered)
+                    }
+                    Button(role: .destructive) {
+                        guard let itemID else { return }
+                        BookPrefsStore.shared.update(id: itemID) { $0.introMark = -1; $0.outroFromEnd = -1 }
+                    } label: {
+                        Text("清除本书记忆的片头尾位置")
+                    }
+                }
                 Section {
-                    Text("0 表示不跳过。设置后本集及之后播放自动生效。")
+                    Text("0 表示不跳过。「按剧集记住」优先于全局秒数设置，后续集自动生效。")
                         .font(.caption).foregroundColor(.secondary)
                 }
             }
