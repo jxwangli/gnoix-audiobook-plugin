@@ -31,6 +31,28 @@ public final class SourceRegistry: ObservableObject {
     @Published public private(set) var installed: [InstalledPlugin] = []
     @Published public private(set) var engines: [SstsJSEngine] = []
     @Published public var disabledSourceIDs: Set<String> = []
+
+    // 【v1.1.7】源失败统计：记录每个源连续失败次数/最近失败时间，按阈值自动禁用异常源。
+    // 借鉴小说插件的 SourceDiagnosticRecord + 健康检测，避免坏源反复拖慢搜索/发现/播放。
+    public struct SourceFailureRecord: Codable {
+        public var failures: Int = 0
+        public var lastFailure: Date? = nil
+        public var totalFailures: Int = 0
+        public init() {}
+    }
+    @Published public private(set) var failureRecords: [String: SourceFailureRecord] = [:]
+    private var failureFileURL: URL?
+    /// 连续失败达到该阈值自动禁用（成功一次即清零）
+    public var autoDisableThreshold: Int {
+        get {
+            let v = UserDefaults.standard.integer(forKey: "audiobook.failureThreshold")
+            return v > 0 ? v : 5
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "audiobook.failureThreshold") }
+    }
+    private var autoDisableEnabled: Bool {
+        UserDefaults.standard.object(forKey: "audiobook.autoDisable") as? Bool ?? true
+    }
     /// 全局调试日志：引擎创建时就绑定，任何页面产生日志都会收集到这里（插件页可查看）。
     /// 之前日志只挂在插件页 onAppear 才装的本地 hook 上，发现页点源时的日志全部丢失。
     @Published public private(set) var logs: [String] = []
@@ -49,6 +71,50 @@ public final class SourceRegistry: ObservableObject {
     }
 
     public func clearLogs() { logs.removeAll() }
+
+    // MARK: - 【v1.1.7】源失败统计与自动禁用
+
+    private func loadFailureRecords() {
+        guard let failureFileURL, let data = try? Data(contentsOf: failureFileURL),
+              let map = try? JSONDecoder().decode([String: SourceFailureRecord].self, from: data) else { return }
+        self.failureRecords = map
+    }
+    private func saveFailureRecords() {
+        guard let failureFileURL, let data = try? JSONEncoder().encode(failureRecords) else { return }
+        try? data.write(to: failureFileURL, options: .atomic)
+    }
+
+    /// 记录某源失败一次；连续失败达阈值则自动禁用（可关闭）。
+    public func recordFailure(sourceID: String, reason: String = "") {
+        var r = failureRecords[sourceID] ?? SourceFailureRecord()
+        r.failures += 1
+        r.totalFailures += 1
+        r.lastFailure = Date()
+        failureRecords[sourceID] = r
+        if !reason.isEmpty { appendLog("[失败] \(sourceName(sourceID)): \(reason)（连续\(r.failures)次）") }
+        if autoDisableEnabled && r.failures >= autoDisableThreshold && !disabledSourceIDs.contains(sourceID) {
+            setSource(sourceID, enabled: false)
+            appendLog("[自动禁用] \(sourceName(sourceID)) 连续失败\(r.failures)次，已停用")
+        }
+        saveFailureRecords()
+    }
+
+    /// 记录某源成功：连续失败计数清零。
+    public func recordSuccess(sourceID: String) {
+        guard var r = failureRecords[sourceID], r.failures > 0 else { return }
+        r.failures = 0
+        failureRecords[sourceID] = r
+        saveFailureRecords()
+    }
+
+    public func failureCount(sourceID: String) -> Int { failureRecords[sourceID]?.failures ?? 0 }
+
+    public func clearFailureRecords() {
+        failureRecords.removeAll()
+        saveFailureRecords()
+    }
+
+    private func sourceName(_ id: String) -> String { source(byID: id)?.name ?? id }
 
     /// 全部可用源（跨引擎）
     public var allSources: [SstsSource] { engines.flatMap { $0.sources } }
@@ -80,6 +146,8 @@ public final class SourceRegistry: ObservableObject {
         self.preferences = preferences
         self.logger = logger
         self.metadataURL = dataDirectory.appendingPathComponent("installed_plugins.json")
+        self.failureFileURL = dataDirectory.appendingPathComponent("source_failures.json")
+        loadFailureRecords()
         try? FileManager.default.createDirectory(at: self.pluginsDirectory!, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: self.cacheDirectory!, withIntermediateDirectories: true)
         loadMetadata()
@@ -120,7 +188,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.6 · 修复搜索并发崩溃(WebViewSniffer串行锁+ensureWebView超时返回nil不强制解包,SIGTRAP); 书架按书名合并同名; 对齐5.8.1真图(搜索平铺+源徽章+验证胶囊; 播放页大封面+来源名+五键+片头尾)")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.7 · 新增播放失败自动换源/下一集预热/源失败统计自动禁用/一键换源; 修复搜索并发崩溃; 书架按书名合并同名; 对齐5.8.1真图")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
@@ -130,6 +198,11 @@ public final class SourceRegistry: ObservableObject {
 
     /// 为单个源创建（或复用）一个独立搜索引擎。
     /// 每个引擎有独立 JSContext + 独立 jsQueue，网络请求互不阻塞，实现真正并发搜索。
+    /// 【v1.1.7】公开包装：换源服务需要为单个源取独立引擎搜索同名书。
+    public func engineAndSource(for sourceID: String) -> (SstsJSEngine, SstsSource)? {
+        makeSearchEngine(for: sourceID)
+    }
+
     private func makeSearchEngine(for sourceID: String) -> (SstsJSEngine, SstsSource)? {
         guard let dataDirectory, let cacheDirectory, let preferences, let logger,
               let scripts = scriptsBySourceID[sourceID] else { return nil }
@@ -203,7 +276,13 @@ public final class SourceRegistry: ObservableObject {
     }
 
     public func setSource(_ id: String, enabled: Bool) {
-        if enabled { disabledSourceIDs.remove(id) } else { disabledSourceIDs.insert(id) }
+        if enabled {
+            disabledSourceIDs.remove(id)
+            // 【v1.1.7】手动重新启用：清零连续失败计数（避免立刻又被自动禁用）
+            if var r = failureRecords[id] { r.failures = 0; failureRecords[id] = r; saveFailureRecords() }
+        } else {
+            disabledSourceIDs.insert(id)
+        }
         preferences?.set(disabledSourceIDs.sorted().joined(separator: ","), forKey: "audiobook.disabledSources")
     }
 
