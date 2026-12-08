@@ -45,12 +45,18 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // 【v1.5.0】官方 5.8.1 搜索页大标题（第二张截图顶部"搜索"）
-                Text("搜索")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.top, 2)
+                // 【v1.1.2】官方 5.8.1 搜索页大标题（第二张截图顶部"搜索"）
+                // 右侧版本水印：用于真机确认装的是新包（旧包无此水印，搜索页也没有大标题）
+                HStack(alignment: .firstTextBaseline) {
+                    Text("搜索")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                    Spacer()
+                    Text("v1.1.2").font(.caption2.weight(.semibold))
+                        .foregroundColor(.white).padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.orange).cornerRadius(8)
+                }
+                .padding(.horizontal)
+                .padding(.top, 2)
 
                 // 搜索框
                 HStack(spacing: 8) {
