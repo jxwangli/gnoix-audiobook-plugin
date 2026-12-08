@@ -266,25 +266,30 @@ private struct ResultsList: View {
     }
 }
 
-/// 【v1.5.0】搜索结果行：对齐官方——封面 + 标题 + 侠名·作者 + 连载状态，无简介，右侧由 NavigationLink 自动给 > 箭头。
+/// 【v1.1.1】搜索结果行：对齐官方——封面 + 标题 + 侠名·作者 + 简介 + 连载状态，右侧由 NavigationLink 自动给 > 箭头。
 private struct SearchResultRow: View {
     let book: SstsBook
     let sourceName: String
     var sourceID: String = ""
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
+            // 【v1.1.1】封面调大到接近官方竖图比例（原 46×62 偏小）
             CoverImage(url: book.coverUrl, sourceID: sourceID, fallbackTitle: book.title)
-                .frame(width: 46, height: 62).clipped().cornerRadius(4)
+                .frame(width: 56, height: 76).clipped().cornerRadius(5)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title).font(.subheadline).lineLimit(1).foregroundColor(.primary)
                 let presenter = [book.author, book.artist].filter { !$0.isEmpty }.joined(separator: "·")
                 Text(presenter.isEmpty ? sourceName : presenter)
                     .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                // 【v1.1.1】恢复简介（用户要求保留信息，不靠删简介来抄官方样式）
+                if !book.intro.isEmpty {
+                    Text(book.intro).font(.caption2).foregroundColor(.secondary).lineLimit(2)
+                }
                 if !book.status.isEmpty {
                     Text(book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 }
