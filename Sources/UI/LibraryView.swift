@@ -107,8 +107,12 @@ private struct ShelfTabView: View {
                                 Text("\(cat.count)").font(.caption2).opacity(0.8)
                             }
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(selectedCategory == cat.name ? Color.orange : Color(.secondarySystemBackground))
-                            .foregroundColor(selectedCategory == cat.name ? .white : .primary)
+                            // 【v1.1.7】对齐官方：选中=橙描边浅底橙字，未选中=灰底
+                            .background(selectedCategory == cat.name ? Color.orange.opacity(0.12) : Color(.secondarySystemBackground))
+                            .foregroundColor(selectedCategory == cat.name ? .orange : .primary)
+                            .overlay(
+                                Capsule().stroke(Color.orange, lineWidth: selectedCategory == cat.name ? 1.5 : 0)
+                            )
                             .cornerRadius(16)
                         }
                         .buttonStyle(.plain)
@@ -125,8 +129,10 @@ private struct ShelfTabView: View {
                             Text("新建分类")
                         }
                         .padding(.horizontal, 14).padding(.vertical, 7)
+                        // 【v1.1.7】对齐官方：描边胶囊
                         .background(Color(.secondarySystemBackground))
                         .foregroundColor(.primary)
+                        .overlay(Capsule().stroke(Color.secondary.opacity(0.4), lineWidth: 1))
                         .cornerRadius(16)
                     }
                     .buttonStyle(.plain)
