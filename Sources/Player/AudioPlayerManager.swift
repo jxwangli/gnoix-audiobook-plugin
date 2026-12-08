@@ -92,6 +92,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var statusObserver: NSKeyValueObservation?
     private var playGeneration = 0   // 防止快速切换剧集时的下载竞态
     private var lastObservedTime: TimeInterval = 0  // 收听统计增量基准
+    private var lastNowPlayingUpdate: TimeInterval = 0  // 【v1.1.8】锁屏进度节流基准
 
     // 【v1.8.0】播放控制状态
     private var endedTriggered = false          // 本集是否已触发"播完"（片尾跳过与通知去重）
@@ -110,6 +111,22 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             // 【v1.8.0】迷你播放器「下一集」按钮：全局统一处理（不再依赖某个详情页监听）
             NotificationCenter.default.addObserver(forName: .audiobookNextEpisode, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.playNextManually() }
+            }
+            // 【v1.1.8】后台播放：媒体键回调 + 切后台保活
+            let bg = BackgroundAudioController.shared
+            bg.onToggle = { [weak self] in self?.toggle() }
+            bg.onNext = { [weak self] in Task { @MainActor in self?.playAdjacent(delta: 1) } }
+            bg.onPrevious = { [weak self] in Task { @MainActor in self?.playAdjacent(delta: -1) } }
+            bg.onSkipForward = { [weak self] sec in Task { @MainActor in await self?.skip(sec) } }
+            bg.onSkipBackward = { [weak self] sec in Task { @MainActor in await self?.skip(-sec) } }
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.isPlaying else { return }
+                    BackgroundAudioController.shared.beginBackgroundTaskIfNeeded()
+                }
+            }
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                Task { @MainActor in BackgroundAudioController.shared.endBackgroundTask() }
             }
         }
     }
@@ -210,6 +227,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                     return
                 }
                 self.startLocalPlayback(localURL: local, title: title, resumeAt: effectiveResume)
+                // 【v1.1.8】后台播放：激活会话 + 注册媒体键 + 刷新锁屏信息 + 申请后台时间
+                self.setupBackgroundPlayback(title: title)
                 // 【v1.1.7】下一集预热：当前集起播后后台预取下一集直链，切集秒开。
                 if let prewarm = self.prewarmProvider {
                     Task { @MainActor [weak self] in
@@ -219,6 +238,17 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 }
             }
         }
+    }
+
+    /// 【v1.1.8】起播后统一处理后台播放能力：激活会话、注册媒体键、刷新锁屏、申请后台时间。
+    private func setupBackgroundPlayback(title: String) {
+        let bg = BackgroundAudioController.shared
+        bg.activateAudioSessionIfNeeded()
+        bg.registerRemoteCommandsIfNeeded()
+        bg.beginBackgroundTaskIfNeeded()
+        // 本地文件已由 startLocalPlayback 的 ready 回调写过完整锁屏信息，这里补一次确保速率/进度正确
+        bg.updateProgress(elapsed: currentTime, duration: duration, isPlaying: true)
+        AudioFileCache.onLog?("[后台播放] 已激活 .playback 会话 + 锁屏信息 + 媒体键")
     }
 
     /// 【v1.5.0】直接播放本地音频文件（对齐 5.8.1 本地文件功能）
@@ -243,8 +273,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         newPlayer.rate = rate
         newPlayer.volume = volume
 
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // 【v1.1.8】后台播放：统一由控制器激活 .playback 会话（对齐官方 activateAudioSessionIfNeeded）
+        BackgroundAudioController.shared.activateAudioSessionIfNeeded()
 
         // 【v1.8.0】计算生效的片头/片尾跳过（单书设置优先，否则跟随全局）
         let intro = effectiveSkipSeconds(kind: "intro")
@@ -261,6 +291,13 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                     if target > 0 { await self.seek(to: target) }
                     newPlayer.play()
                     self.isPlaying = true
+                    // 【v1.1.8】锁屏/控制中心信息（时长在 ready 后才准确）
+                    BackgroundAudioController.shared.updateNowPlaying(
+                        title: self.currentTitle.hasPrefix("缓冲中") ? title : self.currentTitle,
+                        artist: nil, album: nil,
+                        duration: self.duration, elapsed: target,
+                        isPlaying: true, coverURL: self.currentCoverURL.isEmpty ? nil : self.currentCoverURL,
+                        headers: self.headers)
                 }
             } else if item.status == .failed {
                 Task { @MainActor in
@@ -273,8 +310,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
         }
 
-        self.lastObservedTime = 0
-        timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            self.lastObservedTime = 0
+            self.lastNowPlayingUpdate = 0
+            timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             guard let self else { return }
             let t = time.seconds
             // 【v1.8.0】收听统计：只统计正向播放的增量（快进/拖动不计入）
@@ -283,6 +321,11 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
             self.lastObservedTime = t
             self.currentTime = t
+            // 【v1.1.8】锁屏进度随播放推进（节流：每 0.5s 更新一次即可）
+            if t - self.lastNowPlayingUpdate >= 0.5 || t < self.lastNowPlayingUpdate {
+                self.lastNowPlayingUpdate = t
+                BackgroundAudioController.shared.updateProgress(elapsed: t, duration: self.duration, isPlaying: self.isPlaying)
+            }
             if let itemID = self.currentItemID, let ep = self.currentEpisodeURL {
                 LibraryStore.shared.setProgress(itemID: itemID, episodeURL: ep, seconds: t)
             }
@@ -384,11 +427,15 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         guard let player else { return }
         if isPlaying { player.pause(); isPlaying = false }
         else { player.play(); isPlaying = true }
+        // 【v1.1.8】同步锁屏播放/暂停状态与媒体键
+        BackgroundAudioController.shared.updateProgress(elapsed: currentTime, duration: duration, isPlaying: isPlaying)
     }
 
     public func pause() {
         player?.pause()
         isPlaying = false
+        // 【v1.1.8】同步锁屏播放速率
+        BackgroundAudioController.shared.updateProgress(elapsed: currentTime, duration: duration, isPlaying: false)
         // 【v1.1.0】暂停即强制落盘进度，避免节流窗口内的最后几秒丢失
         LibraryStore.shared.flushProgress()
     }
@@ -408,6 +455,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         isBuffering = false
         currentTime = 0
         duration = 0
+        // 【v1.1.8】清空锁屏信息，释放后台任务
+        BackgroundAudioController.shared.clearNowPlaying()
     }
 
     public func seek(to seconds: TimeInterval) async {
