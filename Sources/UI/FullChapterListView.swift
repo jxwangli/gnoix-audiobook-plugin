@@ -127,11 +127,14 @@ struct FullChapterListView: View {
                                 Text(item.book.intro).font(.caption).foregroundColor(.secondary)
                                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             }
-                            // 继续播放：从上次听到的集续播
+                            // 【v1.1.24】按播放记录区分文案：没播过→"开始播放"，有记录→"继续播放"
                             Button {
                                 Task { await resumePlay(item: item) }
                             } label: {
-                                HStack(spacing: 8) { Image(systemName: "play.fill"); Text("继续播放") }
+                                HStack(spacing: 8) {
+                                    Image(systemName: "play.fill")
+                                    Text(item.lastPlayedEpisodeURL.isEmpty ? "开始播放" : "继续播放")
+                                }
                                     .font(.subheadline.bold()).foregroundColor(.white)
                                     .frame(maxWidth: .infinity).frame(height: 40).background(Color.orange).cornerRadius(10)
                             }
