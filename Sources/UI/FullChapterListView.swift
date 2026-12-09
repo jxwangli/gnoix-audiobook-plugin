@@ -54,7 +54,8 @@ struct FullChapterListView: View {
     /// 【v1.1.19】上次听到第几集（当前集优先，否则用书架记录的最后播放集）
     private var lastPlayedIndex: Int {
         guard let item else { return 0 }
-        let target = player.currentEpisodeURL.isEmpty ? item.lastPlayedEpisodeURL : player.currentEpisodeURL
+        let cur = player.currentEpisodeURL ?? ""
+        let target = cur.isEmpty ? item.lastPlayedEpisodeURL : cur
         guard !target.isEmpty, let idx = item.episodes.firstIndex(where: { $0.url == target }) else { return 0 }
         return idx + 1
     }
@@ -348,7 +349,8 @@ struct FullChapterListView: View {
 
     /// 【v1.1.19】继续播放：从当前集或上次听到的集续播，没有记录则播第一集
     private func resumePlay(item: LibraryItem) async {
-        let target = player.currentEpisodeURL.isEmpty ? item.lastPlayedEpisodeURL : player.currentEpisodeURL
+        let cur = player.currentEpisodeURL ?? ""
+        let target = cur.isEmpty ? item.lastPlayedEpisodeURL : cur
         let ep = item.episodes.first { $0.url == target } ?? item.episodes.first
         guard let ep, let source = registry.source(byID: item.sourceID) else { return }
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
