@@ -200,7 +200,9 @@ struct PlayerView: View {
                         // 与书架点名/半屏「详情页」统一，不再进全屏整页目录。
                         Button {
                             dismiss()
-                            if let item { NotificationCenter.default.post(name: .audiobookOpenBookDetail, object: item.id) }
+                            if let item = currentLibraryItem {
+                                NotificationCenter.default.post(name: .audiobookOpenBookDetail, object: item.id)
+                            }
                         } label: { Image(systemName: "list.bullet") }
                     }
                 }
