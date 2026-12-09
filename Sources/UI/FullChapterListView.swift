@@ -36,8 +36,28 @@ struct FullChapterListView: View {
     @State private var rangeFrom = ""
     @State private var rangeTo = ""
     @State private var batchStatus = ""
+    // 【v1.1.19】5.8.1 整页详情顶部卡片：真实封面/演播后台补全
+    @State private var detailCoverUrl = ""
+    @State private var detailArtist = ""
 
     private var item: LibraryItem? { focusItem ?? library.items.first { $0.id == player.currentItemID } }
+
+    /// 【v1.1.19】有效封面（后台补全优先）
+    private var effectiveCover: String {
+        if !detailCoverUrl.isEmpty { return detailCoverUrl }
+        return item?.book.coverUrl ?? ""
+    }
+    private var sourceName: String {
+        guard let item else { return "" }
+        return registry.source(byID: item.sourceID)?.name ?? item.sourceID
+    }
+    /// 【v1.1.19】上次听到第几集（当前集优先，否则用书架记录的最后播放集）
+    private var lastPlayedIndex: Int {
+        guard let item else { return 0 }
+        let target = player.currentEpisodeURL.isEmpty ? item.lastPlayedEpisodeURL : player.currentEpisodeURL
+        guard !target.isEmpty, let idx = item.episodes.firstIndex(where: { $0.url == target }) else { return 0 }
+        return idx + 1
+    }
 
     /// 定位到当前播放集在完整目录里的序号（1-based）
     private var currentIndex: Int {
@@ -82,6 +102,56 @@ struct FullChapterListView: View {
             if let item {
                 ScrollViewReader { proxy in
                     List {
+                        // 【v1.1.19】5.8.1 整页详情顶部：封面 + 书名/作者/演播/状态 + 来源胶囊 + 简介 + 继续播放
+                        Section {
+                            HStack(alignment: .top, spacing: 14) {
+                                CoverImage(url: effectiveCover, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                                    .frame(width: 96, height: 128).clipped().cornerRadius(6)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(item.book.title).font(.headline).lineLimit(2)
+                                    infoRow("作者", item.book.author)
+                                    infoRow("演播", detailArtist.isEmpty ? item.book.artist : detailArtist)
+                                    infoRow("状态", item.statusText)
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "link.circle.fill").font(.caption2)
+                                        Text(sourceName).font(.caption2.weight(.medium))
+                                    }
+                                    .foregroundColor(.orange)
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(Color.orange.opacity(0.14)).cornerRadius(10)
+                                }
+                            }
+                            // 简介（5.8.1 整页详情在按钮上方显示一段简介）
+                            if !item.book.intro.isEmpty {
+                                Text(item.book.intro).font(.caption).foregroundColor(.secondary)
+                                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                            }
+                            // 继续播放：从上次听到的集续播
+                            Button {
+                                Task { await resumePlay(item: item) }
+                            } label: {
+                                HStack(spacing: 8) { Image(systemName: "play.fill"); Text("继续播放") }
+                                    .font(.subheadline.bold()).foregroundColor(.white)
+                                    .frame(maxWidth: .infinity).frame(height: 40).background(Color.orange).cornerRadius(10)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                            if lastPlayedIndex > 0 {
+                                Text("上次听到：第\(lastPlayedIndex)集")
+                                    .font(.caption2).foregroundColor(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                            }
+                        }
+                        // 【v1.1.19】共 N 集 + 定位/搜索/倒序（对齐 5.8.1：标题与图标在页内，不在导航栏）
+                        Section {
+                            HStack {
+                                Text("共 \(item.episodes.count) 集").font(.subheadline.bold())
+                                Spacer()
+                                Button { locateTick += 1 } label: { Image(systemName: "scope") }
+                                Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass") }
+                                Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
+                            }
+                        }
                         // 分段标签（官方胶囊，横向滚动）
                         if segments.count > 1 {
                             Section {
@@ -116,7 +186,10 @@ struct FullChapterListView: View {
                         }
                     }
                     .listStyle(.plain)
-                    .onAppear { locateCurrent(proxy) }
+                    .onAppear {
+                        locateCurrent(proxy)
+                        Task { await loadRealCover() }
+                    }
                     .onChange(of: locateTick) { _ in
                         selectedSegment = 0
                         reversed = false
@@ -139,7 +212,8 @@ struct FullChapterListView: View {
                     .overlay(alignment: .top) { Divider() }
             }
         }
-        .navigationTitle(item.map { "共 \($0.episodes.count) 集" } ?? "目录")
+        // 【v1.1.19】对齐 5.8.1：共N集+准星/搜索/倒序已移入页内 Section，导航栏不再显示标题
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // 【v1.1.15】embedded(push) 时隐藏插件 TabBar（底层 TabView 自带），只留宿主 tab；
         // fullScreenCover 时已是全屏，无需处理。
@@ -153,10 +227,6 @@ struct FullChapterListView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 16) {
-                    // 定位到当前播放集（准星）
-                    Button { locateTick += 1 } label: { Image(systemName: "scope") }
-                    Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass") }
-                    Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
                     // 已在书架：红心（点击可移出/重新加入书架）
                     Button {
                         guard let item else { return }
@@ -265,6 +335,56 @@ struct FullChapterListView: View {
         }
         .padding(.vertical, 4)
         .listRowBackground(isCurrent ? Color.orange.opacity(0.12) : nil)
+    }
+
+    /// 【v1.1.19】信息行：作者 / 演播 / 状态
+    @ViewBuilder
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption2).foregroundColor(.secondary)
+            Text(value.isEmpty ? "—" : value).font(.caption2).lineLimit(1)
+        }
+    }
+
+    /// 【v1.1.19】继续播放：从当前集或上次听到的集续播，没有记录则播第一集
+    private func resumePlay(item: LibraryItem) async {
+        let target = player.currentEpisodeURL.isEmpty ? item.lastPlayedEpisodeURL : player.currentEpisodeURL
+        let ep = item.episodes.first { $0.url == target } ?? item.episodes.first
+        guard let ep, let source = registry.source(byID: item.sourceID) else { return }
+        let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+        let resume = library.progress(for: item.id, episodeURL: ep.url)
+        let p = bookPrefs.pref(for: item.id)
+        let cover = p.coverOverride.isEmpty ? effectiveCover : p.coverOverride
+        await MainActor.run {
+            player.play(url: info.url, title: ep.title, headers: info.headers,
+                        itemID: item.id, episodeURL: ep.url, resumeAt: resume, coverURL: cover)
+            if p.speed > 0 { player.setRate(p.speed) }
+        }
+    }
+
+    /// 【v1.1.19】后台补真实封面/演播：guoguo 系 bookDetail 不返回封面时用书名搜索兜底
+    private func loadRealCover() async {
+        guard let item, let source = registry.source(byID: item.sourceID) else { return }
+        let detail = await Task.detached {
+            source.engine.bookDetail(source, bookUrl: item.book.bookUrl, loadEpisodes: false)
+        }.value
+        var foundCover = detail.coverUrl
+        let artist = detail.artist
+        if foundCover.isEmpty && item.book.coverUrl.isEmpty {
+            foundCover = await Task.detached {
+                let res = source.engine.search(source, keywords: item.book.title, page: 1)
+                if let exact = res.books.first(where: { $0.bookUrl == item.book.bookUrl }), !exact.coverUrl.isEmpty { return exact.coverUrl }
+                return res.books.first(where: { !$0.coverUrl.isEmpty })?.coverUrl ?? ""
+            }.value
+        }
+        let finalCover = foundCover
+        await MainActor.run {
+            if !artist.isEmpty { detailArtist = artist }
+            if !finalCover.isEmpty {
+                detailCoverUrl = finalCover
+                library.updateCover(itemID: item.id, coverURL: finalCover)
+            }
+        }
     }
 
     /// 滚动到当前播放集（延迟等 List 布局完成）
