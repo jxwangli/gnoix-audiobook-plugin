@@ -75,8 +75,8 @@ struct DownloadsView: View {
                     Section {
                         ForEach(groups) { g in
                             ZStack {
-                                // 隐形 NavigationLink 铺满整行承载跳转，隐藏系统箭头，外观对齐 5.8.1 卡片
-                                NavigationLink(destination: BookDownloadsView(group: g)) {
+                                // 【v1.1.27】点书卡片进该书整页详情目录（对齐 5.8.1：DownloadedList.onTapGesture → BookDetailScreen）
+                                NavigationLink(destination: detailDestination(for: g)) {
                                     EmptyView()
                                 }
                                 .opacity(0)
@@ -128,59 +128,23 @@ struct DownloadsView: View {
         let files = downloads.removeBook(sourceID: g.sourceID, bookTitle: g.bookTitle)
         for f in files { AudioFileCache.shared.removeCachedFile(fileName: f) }
     }
-}
 
-/// 某本书的已下载章节列表（点书卡片进入）
-private struct BookDownloadsView: View {
-    let group: DownloadBookGroup
-    @EnvironmentObject private var player: AudioPlayerManager
-    @EnvironmentObject private var library: LibraryStore
-    @ObservedObject private var downloads = DownloadStore.shared
-
-    var body: some View {
-        List {
-            Section {
-                HStack {
-                    Text("已下载 \(group.recs.count) 集").font(.subheadline.bold())
-                    Spacer()
-                    Text(fmtDownloadSize(group.totalBytes)).foregroundColor(.secondary)
-                }
-            }
-            Section("已下载章节") {
-                ForEach(group.recs) { rec in
-                    HStack(spacing: 10) {
-                        Image(systemName: "music.note").foregroundColor(.orange)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(rec.title).font(.subheadline).lineLimit(1)
-                            Text("\(fmtDownloadSize(rec.sizeBytes)) · \(rec.addedAt, style: .date)")
-                                .font(.caption2).foregroundColor(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Button {
-                            if let local = downloads.localURL(for: rec,
-                                                              cacheDirectory: AudioFileCache.shared.cacheDirectoryURL) {
-                                player.playLocalFile(local, title: rec.title)
-                                player.isPlayerExpanded = true
-                            }
-                        } label: {
-                            Image(systemName: "play.circle").foregroundColor(.orange)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) { remove(rec) } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                    }
-                }
-            }
+    /// 【v1.1.27】点书卡片 → 该书整页详情目录（对齐 5.8.1 BookDetailScreen）。
+    /// 书架里有完整 item 就用它（封面/简介/全部章节齐全）；否则用下载记录构造临时 item。
+    @ViewBuilder
+    private func detailDestination(for g: DownloadBookGroup) -> some View {
+        if let full = library.items.first(where: { $0.sourceID == g.sourceID && $0.book.title == g.bookTitle }) {
+            FullChapterListView(focusItem: full)
+        } else {
+            FullChapterListView(focusItem: makeStandaloneItem(for: g))
         }
-        .navigationTitle(group.bookTitle)
-        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func remove(_ rec: DownloadedChapter) {
-        AudioFileCache.shared.removeCachedFile(fileName: rec.fileName)
-        downloads.remove(episodeURL: rec.episodeURL)
+    private func makeStandaloneItem(for g: DownloadBookGroup) -> LibraryItem {
+        let book = SstsBook(coverUrl: coverURL(for: g), bookUrl: g.bookTitle, title: g.bookTitle,
+                            author: "", artist: "", intro: "", status: "")
+        let eps = g.recs.map { SstsEpisode(title: $0.title, url: $0.episodeURL) }
+        return LibraryItem(sourceID: g.sourceID, book: book, episodes: eps,
+                           lastPlayedEpisodeURL: g.recs.first?.episodeURL ?? "")
     }
 }
