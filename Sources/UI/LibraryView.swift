@@ -59,11 +59,11 @@ struct LibraryView: View {
                 }
             }
             .navigationBarHidden(true)
-            // 【v1.1.20】对齐 5.8.1：详情页只有一种——所有书点进去都进同一整页
-            // （封面/简介/继续播放/共N集+准星搜索倒序/分段标签/整页目录/迷你条），
-            // 不再按播放态分流到旧封面页（BookDetailView）。
+            // 【v1.1.23】恢复 v1.1.21 的详情页分流（用户明确要求"不要改分流"）：
+            // 正在播的书 → FullChapterListView 整页目录；没在播的书 → BookDetailView。
+            // 本次只把 BookDetailView 页面本身改成 5.8.1 整页样式，路由分流逻辑一律不动。
             .navigationDestination(for: LibraryItem.self) { item in
-                FullChapterListView(focusItem: item, embedded: true)
+                BookDetailRouter(item: item, isPlaying: player.currentItemID == item.id)
             }
         }
         // 【v1.4.0】详情页「书签」：切到书签二级 tab
@@ -83,6 +83,21 @@ struct LibraryView: View {
     private func refreshProgress() {
         // 触发一次 UI 刷新（进度数据本身由播放器实时写入）
         library.objectWillChange.send()
+    }
+}
+
+/// 【v1.1.23】详情页分流路由（逐字恢复 v1.1.21，用户明确要求"不要改分流"）：
+/// 正在播的书进整页目录 FullChapterListView；没在播的书进 BookDetailView。
+/// 本版仅把 BookDetailView 页面本身改成 5.8.1 整页样式，分流判断保持不变。
+private struct BookDetailRouter: View {
+    let item: LibraryItem
+    let isPlaying: Bool
+    var body: some View {
+        if isPlaying {
+            FullChapterListView(focusItem: item, embedded: true)
+        } else {
+            BookDetailView(item: item).toolbar(.hidden, for: .tabBar)
+        }
     }
 }
 
