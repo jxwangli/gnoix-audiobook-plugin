@@ -1,14 +1,20 @@
 import SwiftUI
 
-/// 【v1.1.11】全屏目录页：对齐 5.8.1 播放器右上角「列表」图标打开的整页目录。
-/// 与播放页「目录」胶囊弹出的半屏 EpisodeListSheet 是两个不同界面：
-///  · 本页：顶部返回 / 红心 / 更多，标题「共 N 集」+ 定位/搜索/倒序，分段标签，
-///          章节行【无序号】+ 右侧下载箭头，底部固定迷你播放条（官方整页目录）。
-///  · 半屏目录 EpisodeListSheet：章节行带序号 + 副标题「正在播第 N 集」+ 右上角「详情页」。
+/// 【v1.1.13】详情页 / 全屏整页目录：对齐 5.8.1「详情页」。
+/// 三个入口统一到本页：①书架/最近播放点书名 ②播放页右上角目录 ③半屏目录「详情页」按钮。
+/// 截图样式：顶部 < / 红心 / ...；标题「共 N 集」+ 定位/搜索/倒序；分段标签；
+/// 章节行【无序号】+ 右侧下载箭头 + 当前集波形；底部固定迷你播放条。
+/// 【v1.1.13】不再内置 NavigationStack：由调用方提供导航容器（书架是 push，播放页是 cover 内包一层）。
 struct FullChapterListView: View {
+    /// 从书架/详情页跳入时指定书；nil = 用当前正在播放的书（播放页右上角入口）
+    let focusItem: LibraryItem?
+    init(focusItem: LibraryItem? = nil) { self.focusItem = focusItem }
+
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var registry: SourceRegistry
+    @EnvironmentObject private var bookPrefs: BookPrefsStore
+    @EnvironmentObject private var settings: AppSettingsStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var reversed = false
@@ -16,11 +22,17 @@ struct FullChapterListView: View {
     @State private var chapterFilter = ""
     @State private var selectedSegment = 0
     @State private var downloaded: Set<String> = []
-    @State private var locateTick = 0   // 【v1.1.11】定位按钮：点击后滚动到当前播放集
+    @State private var locateTick = 0   // 定位按钮：点击后滚动到当前播放集
+    // 「...」更多菜单相关（自 BookDetailView 迁入，避免功能丢失）
+    @State private var showBookSettings = false
+    @State private var showRangeDownload = false
+    @State private var rangeFrom = ""
+    @State private var rangeTo = ""
+    @State private var batchStatus = ""
 
-    private var item: LibraryItem? { library.items.first { $0.id == player.currentItemID } }
+    private var item: LibraryItem? { focusItem ?? library.items.first { $0.id == player.currentItemID } }
 
-    /// 定位到当前播放集在完整目录里的序号（1-based），供副标题/定位按钮使用
+    /// 定位到当前播放集在完整目录里的序号（1-based）
     private var currentIndex: Int {
         guard let item, let url = player.currentEpisodeURL else { return 0 }
         return (item.episodes.firstIndex { $0.url == url } ?? -1) + 1
@@ -59,88 +71,137 @@ struct FullChapterListView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if let item {
-                    ScrollViewReader { proxy in
-                        List {
-                            // 分段标签（官方胶囊，横向滚动）——行内不易滚动，放到 section header 外的独立行
-                            if segments.count > 1 {
-                                Section {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 8) {
-                                            ForEach(segments.indices, id: \.self) { i in
-                                                Button {
-                                                    selectedSegment = i
-                                                } label: {
-                                                    Text(segments[i].label).font(.caption)
-                                                        .padding(.horizontal, 12).padding(.vertical, 6)
-                                                        .background(selectedSegment == i ? Color.orange.opacity(0.18) : Color(.secondarySystemBackground))
-                                                        .foregroundColor(selectedSegment == i ? .orange : .primary)
-                                                        .overlay(Capsule().stroke(Color.orange, lineWidth: selectedSegment == i ? 1.5 : 0))
-                                                        .cornerRadius(14)
-                                                }
-                                                .buttonStyle(.plain)
+        VStack(spacing: 0) {
+            if let item {
+                ScrollViewReader { proxy in
+                    List {
+                        // 分段标签（官方胶囊，横向滚动）
+                        if segments.count > 1 {
+                            Section {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(segments.indices, id: \.self) { i in
+                                            Button { selectedSegment = i } label: {
+                                                Text(segments[i].label).font(.caption)
+                                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                                    .background(selectedSegment == i ? Color.orange.opacity(0.18) : Color(.secondarySystemBackground))
+                                                    .foregroundColor(selectedSegment == i ? .orange : .primary)
+                                                    .overlay(Capsule().stroke(Color.orange, lineWidth: selectedSegment == i ? 1.5 : 0))
+                                                    .cornerRadius(14)
                                             }
+                                            .buttonStyle(.plain)
                                         }
                                     }
                                 }
                             }
-                            if showSearch {
-                                Section {
-                                    TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
-                                }
-                            }
-                            // 章节行：官方整页目录【无序号】+ 右侧下载箭头 + 当前集波形
+                        }
+                        if showSearch {
                             Section {
-                                ForEach(filteredEpisodes) { pair in
-                                    chapterRow(pair.ep, item: item)
-                                        .id(pair.ep.url)
-                                }
+                                TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
                             }
                         }
-                        .listStyle(.plain)
-                        .onAppear { locateCurrent(proxy) }
-                        .onChange(of: locateTick) { _ in
-                            // 定位按钮：先回到「全部」段 + 正序，确保当前集在列表里
-                            selectedSegment = 0
-                            reversed = false
-                            chapterFilter = ""
-                            locateCurrent(proxy)
+                        // 章节行：官方整页目录【无序号】+ 右侧下载箭头 + 当前集波形
+                        Section {
+                            ForEach(filteredEpisodes) { pair in
+                                chapterRow(pair.ep, item: item)
+                                    .id(pair.ep.url)
+                            }
                         }
                     }
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "list.bullet").font(.system(size: 44)).foregroundColor(.secondary)
-                        Text("当前音频没有目录").font(.subheadline).foregroundColor(.secondary)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .listStyle(.plain)
+                    .onAppear { locateCurrent(proxy) }
+                    .onChange(of: locateTick) { _ in
+                        selectedSegment = 0
+                        reversed = false
+                        chapterFilter = ""
+                        locateCurrent(proxy)
+                    }
                 }
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "list.bullet").font(.system(size: 44)).foregroundColor(.secondary)
+                    Text("当前音频没有目录").font(.subheadline).foregroundColor(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
-                // 底部固定迷你播放条（对齐官方整页目录）
-                if !player.currentURL.isEmpty {
-                    MiniPlayerView()
-                        .overlay(alignment: .top) { Divider() }
+            // 底部固定迷你播放条（对齐官方整页目录）
+            if !player.currentURL.isEmpty {
+                MiniPlayerView()
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
+        .navigationTitle(item.map { "共 \($0.episodes.count) 集" } ?? "目录")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: 16) {
+                    // 定位到当前播放集（准星）
+                    Button { locateTick += 1 } label: { Image(systemName: "scope") }
+                    Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass") }
+                    Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
+                    // 已在书架：红心（点击可移出/重新加入书架）
+                    Button {
+                        guard let item else { return }
+                        if library.items.contains(where: { $0.id == item.id }) {
+                            library.remove(item)
+                        } else {
+                            library.addOrUpdate(sourceID: item.sourceID, book: item.book, episodes: item.episodes)
+                        }
+                    } label: {
+                        Image(systemName: (item.map { library.containsTitle($0.book.title) } ?? false) ? "heart.fill" : "heart")
+                            .foregroundColor((item.map { library.containsTitle($0.book.title) } ?? false) ? .red : .secondary)
+                    }
+                    // 更多菜单（对齐 5.8.1 详情页「...」）
+                    Menu {
+                        Label("状态：\(item?.statusText ?? "") · \(item?.episodes.count ?? 0) 集", systemImage: "info.circle")
+                        Divider()
+                        Button { showBookSettings = true } label: { Label("本书设置 / 更换封面", systemImage: "gearshape") }
+                        Button { Task { await refreshChapters() } } label: { Label("刷新章节", systemImage: "arrow.clockwise") }
+                        Button { searchOtherSources() } label: { Label("搜索其它源", systemImage: "magnifyingglass") }
+                        Button {
+                            if let item {
+                                dismiss()
+                                NotificationCenter.default.post(name: .audiobookOpenBookmarks, object: item.id)
+                            }
+                        } label: { Label("书签", systemImage: "bookmark") }
+                        Button { Task { await downloadAll() } } label: { Label("下载全部章节", systemImage: "square.and.arrow.down") }
+                        Button { showRangeDownload = true } label: { Label("按区间下载...", systemImage: "arrow.down.circle") }
+                    } label: { Image(systemName: "ellipsis") }
                 }
             }
-            .navigationTitle(item.map { "共 \($0.episodes.count) 集" } ?? "目录")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 16) {
-                        // 【v1.1.11】定位到当前播放集（准星）
-                        Button { locateTick += 1 } label: { Image(systemName: "scope") }
-                        Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass") }
-                        Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
-                        // 已在书架：红心
-                        if let item, library.containsTitle(item.book.title) {
-                            Image(systemName: "heart.fill").foregroundColor(.red)
+        }
+        .sheet(isPresented: $showBookSettings) {
+            BookSettingsSheet(itemID: item?.id ?? "", bookTitle: item?.book.title ?? "", defaultCover: item?.book.coverUrl ?? "")
+                .environmentObject(bookPrefs)
+                .environmentObject(settings)
+                .environmentObject(library)
+        }
+        .sheet(isPresented: $showRangeDownload) {
+            NavigationStack {
+                Form {
+                    Section("下载区间（第 N 集 至 第 M 集）") {
+                        TextField("起始集，如 1", text: $rangeFrom).keyboardType(.numberPad)
+                        TextField("结束集，如 50", text: $rangeTo).keyboardType(.numberPad)
+                    }
+                    Section {
+                        Button("开始下载") {
+                            guard let item else { return }
+                            let from = (Int(rangeFrom) ?? 1) - 1
+                            let to = (Int(rangeTo) ?? item.episodes.count) - 1
+                            showRangeDownload = false
+                            Task { await downloadRange(item: item, from: max(0, from), to: min(item.episodes.count - 1, to)) }
                         }
                     }
+                    if !batchStatus.isEmpty { Section { Text(batchStatus).font(.caption) } }
                 }
+                .navigationTitle("按区间下载")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showRangeDownload = false } } }
             }
+            .presentationDetents([.medium])
         }
     }
 
@@ -179,7 +240,6 @@ struct FullChapterListView: View {
                 }
             }
             .buttonStyle(.plain)
-            // 右侧下载箭头
             if downloaded.contains(ep.url) {
                 Image(systemName: "arrow.down.circle.fill").foregroundColor(.green).frame(width: 20)
             } else {
@@ -230,5 +290,68 @@ struct FullChapterListView: View {
                         itemID: item.id, episodeURL: ep.url, resumeAt: resume, coverURL: cover)
             if p.speed > 0 { player.setRate(p.speed) }
         }
+    }
+
+    /// 刷新章节：重新解析目录并覆盖（不丢进度）
+    private func refreshChapters() async {
+        guard let item, let source = registry.source(byID: item.sourceID) else { return }
+        let detail = await Task.detached {
+            source.engine.bookDetail(source, bookUrl: item.book.bookUrl, loadEpisodes: true)
+        }.value
+        await MainActor.run {
+            if !detail.episodes.isEmpty {
+                library.addOrUpdate(sourceID: item.sourceID, book: item.book, episodes: detail.episodes)
+            }
+        }
+    }
+
+    private func searchOtherSources() {
+        guard let item else { return }
+        NotificationCenter.default.post(name: .audiobookOpenSearchWithKeyword, object: item.book.title)
+    }
+
+    private func downloadAll() async {
+        guard let item, let source = registry.source(byID: item.sourceID), !item.episodes.isEmpty else { return }
+        await MainActor.run { batchStatus = "下载 0/\(item.episodes.count)" }
+        for (i, ep) in item.episodes.enumerated() {
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+            if !info.url.isEmpty {
+                let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                if let local {
+                    await MainActor.run {
+                        DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                                 bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                    }
+                }
+            }
+            let n = i + 1
+            if n % 5 == 0 || n == item.episodes.count {
+                await MainActor.run { batchStatus = "下载 \(n)/\(item.episodes.count)" }
+            }
+        }
+        await MainActor.run { downloaded = Set(item.episodes.map { $0.url }) }
+    }
+
+    private func downloadRange(item: LibraryItem, from: Int, to: Int) async {
+        guard let source = registry.source(byID: item.sourceID), from <= to else { return }
+        let targets = Array(item.episodes[from...to])
+        await MainActor.run { batchStatus = "下载 0/\(targets.count)" }
+        for (i, ep) in targets.enumerated() {
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
+            if !info.url.isEmpty {
+                let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
+                if let local {
+                    await MainActor.run {
+                        DownloadStore.shared.add(episodeURL: ep.url, title: ep.title,
+                                                 bookTitle: item.book.title, sourceID: item.sourceID, localFile: local)
+                    }
+                }
+            }
+            let n = i + 1
+            if n % 5 == 0 || n == targets.count {
+                await MainActor.run { batchStatus = "下载 \(n)/\(targets.count)" }
+            }
+        }
+        await MainActor.run { for ep in targets { downloaded.insert(ep.url) } }
     }
 }

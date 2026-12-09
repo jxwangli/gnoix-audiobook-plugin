@@ -236,12 +236,16 @@ struct PlayerView: View {
                 }
                 .environmentObject(registry)
             }
-            // 【v1.1.11】全屏整页目录：覆盖播放页整屏，带底部迷你条
+            // 【v1.1.13】详情页=全屏整页目录：覆盖播放页整屏；与书架点书名、半屏「详情页」同一页
             .fullScreenCover(isPresented: $showFullChapters) {
-                FullChapterListView()
-                    .environmentObject(player)
-                    .environmentObject(library)
-                    .environmentObject(registry)
+                NavigationStack {
+                    FullChapterListView(focusItem: nil)
+                        .environmentObject(player)
+                        .environmentObject(library)
+                        .environmentObject(registry)
+                        .environmentObject(settings)
+                        .environmentObject(BookPrefsStore.shared)
+                }
             }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}

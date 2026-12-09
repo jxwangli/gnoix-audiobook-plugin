@@ -179,7 +179,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.1.12").fontWeight(.semibold).foregroundColor(.orange)
+                        Text("1.1.13").fontWeight(.semibold).foregroundColor(.orange)
                     }
                 }
             }

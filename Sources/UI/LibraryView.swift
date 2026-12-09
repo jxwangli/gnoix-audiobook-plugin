@@ -59,8 +59,9 @@ struct LibraryView: View {
                 }
             }
             .navigationBarHidden(true)
+            // 【v1.1.13】对齐 5.8.1：点书名进「详情页」=全屏整页目录，与播放页右上角目录同一页
             .navigationDestination(for: LibraryItem.self) { item in
-                BookDetailView(item: item)
+                FullChapterListView(focusItem: item)
             }
         }
         // 【v1.4.0】详情页「书签」：切到书签二级 tab
