@@ -58,6 +58,16 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     /// 当前正在播放的分集页 URL（供 UI 判断"正在播放"）
     @Published public private(set) var currentEpisodeURL: String?
 
+    /// 【v1.1.16】是否有迷你播放条可显示：真正播放 或 有播放记录待续播。
+    /// 对齐 5.8.1：有播放记录时，打开应用第一界面（书架）底部即显示迷你条（暂停态）。
+    @Published public private(set) var hasMiniTrack = false
+    /// 【v1.1.16】当前书名（迷你条副标题「书名 | 演播者」首段）
+    @Published public var currentBookTitle = ""
+    /// 【v1.1.16】当前演播者/作者（迷你条副标题「书名 | 演播者」次段）
+    @Published public var currentPresenter = ""
+    /// 【v1.1.16】true=仅准备了最近播放的元数据、尚未真正加载音频（迷你条暂停态）
+    @Published public private(set) var isPreparedOnly = false
+
     /// 【v1.8.0】下一集是否可用（供 UI 显示「下一集」按钮状态）
     @Published public private(set) var hasNextEpisode = false
     /// 【v1.8.0】当前集数位置（第 N / 共 M 集），供播放页显示
@@ -167,6 +177,14 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         self.lastObservedTime = 0
         self.isBuffering = true
         self.endedTriggered = false
+        self.isPreparedOnly = false
+        self.hasMiniTrack = true
+        // 【v1.1.16】填写迷你条副标题「书名 | 演播者」：从书架按 itemID 取元数据
+        if let iid = itemID, let libItem = LibraryStore.shared.items.first(where: { $0.id == iid }) {
+            self.currentBookTitle = libItem.book.title
+            let presenter = libItem.book.artist.isEmpty ? libItem.book.author : libItem.book.artist
+            self.currentPresenter = presenter
+        }
 
         // 【v1.4.0】封面兜底：无封面时按书架书名异步搜索真实封面，回写 currentCoverURL。
         // 只在本次 play 的 URL 仍是当前 URL 时应用，避免快速切集串图。
@@ -423,7 +441,62 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         }
     }
 
+    /// 【v1.1.16】从书架最近播放记录准备「待续播」迷你条（不真正加载音频，不激活播放会话）。
+    /// 对齐 5.8.1：打开应用第一界面只要有播放记录，底部就显示迷你条（暂停态），点播放/迷你条才真正续播。
+    /// - Returns: 是否成功准备出一条迷你记录
+    @discardableResult
+    public func prepareMiniPlayerFromRecent() -> Bool {
+        guard currentURL.isEmpty,
+              let item = LibraryStore.shared.recentlyPlayed.first,
+              !item.lastPlayedEpisodeURL.isEmpty else { return false }
+        let epURL = item.lastPlayedEpisodeURL
+        let ep = item.episodes.first { $0.url == epURL }
+        let pref = BookPrefsStore.shared.pref(for: item.id)
+        self.currentTitle = ep?.title ?? item.book.title
+        self.currentBookTitle = item.book.title
+        let presenter = item.book.artist.isEmpty ? item.book.author : item.book.artist
+        self.currentPresenter = presenter
+        self.currentCoverURL = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
+        self.currentItemID = item.id
+        self.currentEpisodeURL = epURL
+        self.currentTime = LibraryStore.shared.progress(for: item.id, episodeURL: epURL)
+        self.duration = 0
+        self.isPlaying = false
+        self.isPreparedOnly = true
+        self.hasMiniTrack = true
+        if let ctx = episodeContextProvider?(item.id, epURL) {
+            self.episodeIndex = ctx.index
+            self.episodeCount = ctx.count
+            self.hasNextEpisode = ctx.hasNext
+        }
+        return true
+    }
+
+    /// 【v1.1.16】迷你条处于「待续播」态时点播放：按最近播放记录真正加载续播。
+    /// 由 toggle / MiniPlayerView 点击统一调用，避免把暂停态误当成播放器已就绪。
+    private func resumeFromPrepared() {
+        guard isPreparedOnly,
+              let itemID = currentItemID,
+              let epURL = currentEpisodeURL,
+              let item = LibraryStore.shared.items.first(where: { $0.id == itemID }),
+              let source = SourceRegistry.shared.source(byID: item.sourceID) else { return }
+        let pref = BookPrefsStore.shared.pref(for: itemID)
+        let cover = pref.coverOverride.isEmpty ? item.book.coverUrl : pref.coverOverride
+        let resume = LibraryStore.shared.progress(for: itemID, episodeURL: epURL)
+        let title = item.episodes.first { $0.url == epURL }?.title ?? item.book.title
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: epURL) }.value
+            self.play(url: info.url, title: title, headers: info.headers,
+                      itemID: itemID, episodeURL: epURL,
+                      resumeAt: resume, coverURL: cover)
+            if pref.speed > 0 { self.setRate(pref.speed) }
+        }
+    }
+
     public func toggle() {
+        // 【v1.1.16】待续播迷你条：点播放即按记录续播（而非操作尚未创建的 AVPlayer）
+        if isPreparedOnly { resumeFromPrepared(); return }
         guard let player else { return }
         if isPlaying { player.pause(); isPlaying = false }
         else { player.play(); isPlaying = true }

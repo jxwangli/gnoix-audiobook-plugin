@@ -16,6 +16,12 @@ struct MiniPlayerView: View {
             // 标题 + 进度
             VStack(alignment: .leading, spacing: 3) {
                 Text(player.currentTitle).font(.subheadline).lineLimit(1)
+                // 【v1.1.16】对齐 5.8.1 迷你条副标题「书名 | 演播者」
+                if !player.currentBookTitle.isEmpty {
+                    Text([player.currentBookTitle, player.currentPresenter]
+                            .filter { !$0.isEmpty }.joined(separator: " | "))
+                        .font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                }
                 if player.duration > 0 {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {

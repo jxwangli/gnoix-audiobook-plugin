@@ -134,7 +134,7 @@ struct FullChapterListView: View {
             // 底部固定迷你播放条（对齐官方整页目录）
             // 【v1.1.15】embedded(push) 时底层已有全局 MiniPlayer，关掉自带避免两层重叠；
             // fullScreenCover 时底层被盖住，保留自带这份。
-            if !embedded && !player.currentURL.isEmpty {
+            if !embedded && player.hasMiniTrack {
                 MiniPlayerView()
                     .overlay(alignment: .top) { Divider() }
             }

@@ -49,14 +49,19 @@ public struct AudioBookRootView: View {
                 PluginsView().tabItem { Label("插件", systemImage: "puzzlepiece.extension") }.tag(3)
                 SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
             }
-            // 有播放内容且全屏未展开时，在页签上方显示迷你条（独立行，不覆盖）
-            if !player.currentURL.isEmpty && !player.isPlayerExpanded {
+            // 【v1.1.16】对齐 5.8.1：有播放记录（真正播放 or 待续播迷你条）且全屏未展开时，
+            // 在页签上方显示迷你条（独立行，不覆盖）。冷启动常驻，点播放才真正续播。
+            if player.hasMiniTrack && !player.isPlayerExpanded {
                 MiniPlayerView()
                     .transition(.move(edge: .bottom))
             }
         }
         .tint(accent)
         .preferredColorScheme(scheme)
+        // 【v1.1.16】对齐 5.8.1：隐藏宿主全局 TabBar（音乐/小说/听书/红果/设置），
+        // 第一界面只保留插件自己的一行 TabBar（书架/发现/搜索/插件/设置）；
+        // 顶部「◀ 随身听书」返回按钮仍可回宿主切换其它模块。
+        .toolbar(.hidden, for: .tabBar)
         .fullScreenCover(isPresented: $player.isPlayerExpanded) {
             PlayerView()
                 .environmentObject(registry)
@@ -85,9 +90,12 @@ public struct AudioBookRootView: View {
             CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
             // 【v1.7.0】注入缓存上限（MB→字节）
             AudioFileCache.limitBytes = settings.cacheLimitMB > 0 ? Int64(settings.cacheLimitMB) * 1024 * 1024 : 0
-            // 【v1.8.0】打开应用后自动播放：恢复最近播放的书并从断点续播
+            // 【v1.1.16】对齐 5.8.1：有播放记录即准备「待续播」迷你条，第一界面底部常驻显示。
+            // 未开「打开应用自动播放」时只显示暂停态迷你条，点播放才真正续播；
+            // 开了自动播放则由 autoResumeLastPlayback 覆盖为真正播放态。
             if !didAutoLaunch {
                 didAutoLaunch = true
+                player.prepareMiniPlayerFromRecent()
                 autoResumeLastPlayback()
             }
         }

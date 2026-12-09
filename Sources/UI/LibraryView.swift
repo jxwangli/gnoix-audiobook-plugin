@@ -184,26 +184,23 @@ private struct ShelfTabView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(visibleItems) { item in
-                        NavigationLink(value: item) {
-                            LibraryRow(item: item)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { library.remove(item) } label: {
-                                Label("移除", systemImage: "trash")
+                // 【v1.1.16】对齐 5.8.1：书籍行右侧只有橙色播放按钮，无系统 disclosure「>」箭头。
+                // 用 ScrollView+LazyVStack 代替 List（chevron 是 List 自动加的）；长按菜单保留移除/移动。
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visibleItems) { item in
+                            NavigationLink(value: item) {
+                                LibraryRow(item: item)
                             }
-                            Button { moveItem = item } label: {
-                                Label("移动到分类", systemImage: "folder")
-                            }.tint(.orange)
-                        }
-                        .contextMenu {
-                            Button { moveItem = item } label: { Label("移动到分类", systemImage: "folder") }
-                            Button(role: .destructive) { library.remove(item) } label: { Label("从书架移除", systemImage: "trash") }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button { moveItem = item } label: { Label("移动到分类", systemImage: "folder") }
+                                Button(role: .destructive) { library.remove(item) } label: { Label("从书架移除", systemImage: "trash") }
+                            }
+                            Divider().padding(.leading, 76)
                         }
                     }
                 }
-                .listStyle(.plain)
             }
         }
         .alert("新建分类", isPresented: $showNewCategory) {
@@ -259,14 +256,18 @@ private struct RecentTabView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(library.recentlyPlayed) { item in
-                        NavigationLink(value: item) {
-                            LibraryRow(item: item)
+                // 【v1.1.16】同样去掉右侧 disclosure 箭头，对齐书架页
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(library.recentlyPlayed) { item in
+                            NavigationLink(value: item) {
+                                LibraryRow(item: item)
+                            }
+                            .buttonStyle(.plain)
+                            Divider().padding(.leading, 76)
                         }
                     }
                 }
-                .listStyle(.plain)
             }
         }
     }
