@@ -172,7 +172,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             guard let self, let acc = data?.acceleration else { return }
             let magnitude = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
             guard magnitude > 2.3 else { return }
-            Task { @MainActor in self?.handleShake() }
+            // guard let self 已把 self 解包为非可选，这里用 self. 而非 self?.
+            Task { @MainActor in self.handleShake() }
         }
     }
 
