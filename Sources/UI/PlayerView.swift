@@ -76,7 +76,6 @@ struct PlayerView: View {
     @State private var showSleep = false
     @State private var showBookmarks = false
     @State private var showEpisodes = false
-    @State private var showFullChapters = false      // 【v1.1.11】右上角列表 → 全屏整页目录
     @State private var showSkip = false              // 【v1.1.4】片头尾设置
     @State private var showSourceSwitch = false      // 【v1.1.7】换源面板
     @State private var isSwitching = false
@@ -197,8 +196,12 @@ struct PlayerView: View {
                         // 【v1.1.7】一键换源：当前源播不了时切到其他书源的同名书继续播
                         Button { showSourceSwitch = true } label: { Image(systemName: "arrow.triangle.swap") }
                         Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
-                        // 【v1.1.11】右上角列表 → 全屏整页目录（区别于「目录」胶囊的半屏目录）
-                        Button { showFullChapters = true } label: { Image(systemName: "list.bullet") }
+                        // 【v1.1.17】对齐 5.8.1：右上角列表 → 书籍详情页（图1封面详情样式），
+                        // 与书架点名/半屏「详情页」统一，不再进全屏整页目录。
+                        Button {
+                            dismiss()
+                            if let item { NotificationCenter.default.post(name: .audiobookOpenBookDetail, object: item.id) }
+                        } label: { Image(systemName: "list.bullet") }
                     }
                 }
             }
@@ -235,17 +238,6 @@ struct PlayerView: View {
                                 resumeAt: alt.resumeAt, coverURL: alt.coverURL)
                 }
                 .environmentObject(registry)
-            }
-            // 【v1.1.13】详情页=全屏整页目录：覆盖播放页整屏；与书架点书名、半屏「详情页」同一页
-            .fullScreenCover(isPresented: $showFullChapters) {
-                NavigationStack {
-                    FullChapterListView(focusItem: nil)
-                        .environmentObject(player)
-                        .environmentObject(library)
-                        .environmentObject(registry)
-                        .environmentObject(settings)
-                        .environmentObject(BookPrefsStore.shared)
-                }
             }
             .alert("书签已保存", isPresented: $showBookmarkAdded) {
                 Button("好", role: .cancel) {}
