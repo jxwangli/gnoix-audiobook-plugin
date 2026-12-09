@@ -32,6 +32,8 @@ public final class DownloadStore: ObservableObject {
     public static let shared = DownloadStore()
 
     @Published public private(set) var items: [DownloadedChapter] = []
+    /// 【v1.1.26】暂停全部下载：downloadRange 每集前检查，暂停则中止后续下载
+    @Published public var isPaused: Bool = false
     private var fileURL: URL?
 
     public func configure(dataDirectory: URL) {
@@ -72,6 +74,15 @@ public final class DownloadStore: ObservableObject {
     public func remove(episodeURL: String) {
         items.removeAll { $0.episodeURL == episodeURL }
         save()
+    }
+
+    /// 【v1.1.26】删除某本书的全部已下载章节（对齐 5.8.1 书籍卡片右侧垃圾桶）
+    @discardableResult
+    public func removeBook(sourceID: String, bookTitle: String) -> [String] {
+        let matched = items.filter { $0.sourceID == sourceID && $0.bookTitle == bookTitle }
+        items.removeAll { $0.sourceID == sourceID && $0.bookTitle == bookTitle }
+        save()
+        return matched.map { $0.fileName }
     }
 
     @discardableResult

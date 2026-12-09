@@ -127,6 +127,7 @@ struct BookDetailView: View {
         let targets = Array(item.episodes[from...to])
         await MainActor.run { batchStatus = "下载 0/\(targets.count)" }
         for (i, ep) in targets.enumerated() {
+            if DownloadStore.shared.isPaused { break }   // 【v1.1.26】暂停全部
             let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
             if !info.url.isEmpty {
                 let local = await AudioFileCache.shared.ensureLocalFile(url: info.url, headers: info.headers, ext: ".mp3")
