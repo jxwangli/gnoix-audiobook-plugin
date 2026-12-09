@@ -207,17 +207,16 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             unduckForNavigation()   // 开关关闭时确保恢复
             return
         }
-        guard let num = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? NSNumber,
-              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: num.uintValue) else { return }
-        switch hint {
-        case .begin:
+        // userInfo 值为 NSNumber：1=begin(他人开始播)，2=end(结束)，0=none。
+        // 直接用数值判断，避免 SilenceSecondaryAudioHintType 初始化在不同 SDK 下 failable 行为差异。
+        guard let num = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? NSNumber else { return }
+        let hintValue = num.uintValue
+        if hintValue == 1 {
             guard duckedFromVolume == nil else { return }  // 已压低，避免重复
             duckedFromVolume = volume
             player?.volume = volume * 0.25
-        case .end:
+        } else if hintValue == 2 {
             unduckForNavigation()
-        @unknown default:
-            break
         }
     }
 
