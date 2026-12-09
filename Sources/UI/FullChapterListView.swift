@@ -51,18 +51,26 @@ struct FullChapterListView: View {
         guard let item else { return "" }
         return registry.source(byID: item.sourceID)?.name ?? item.sourceID
     }
-    /// 【v1.1.19】上次听到第几集（当前集优先，否则用书架记录的最后播放集）
+    /// 【v1.1.25】本书续播目标集 URL：当前播放集只有确实属于本书时才优先，
+    /// 否则（底部迷你条正在播别的书）一律用本书自己的最近播放记录，避免串书导致回退第一集。
+    private func resumeTargetURL(_ item: LibraryItem) -> String {
+        let cur = player.currentEpisodeURL ?? ""
+        if !cur.isEmpty, item.episodes.contains(where: { $0.url == cur }) { return cur }
+        return item.lastPlayedEpisodeURL
+    }
+
+    /// 上次听到第几集（当前集优先，否则用书架记录的最后播放集）
     private var lastPlayedIndex: Int {
         guard let item else { return 0 }
-        let cur = player.currentEpisodeURL ?? ""
-        let target = cur.isEmpty ? item.lastPlayedEpisodeURL : cur
+        let target = resumeTargetURL(item)
         guard !target.isEmpty, let idx = item.episodes.firstIndex(where: { $0.url == target }) else { return 0 }
         return idx + 1
     }
 
     /// 定位到当前播放集在完整目录里的序号（1-based）
     private var currentIndex: Int {
-        guard let item, let url = player.currentEpisodeURL else { return 0 }
+        guard let item, let url = player.currentEpisodeURL,
+              item.episodes.contains(where: { $0.url == url }) else { return 0 }
         return (item.episodes.firstIndex { $0.url == url } ?? -1) + 1
     }
 
@@ -350,10 +358,9 @@ struct FullChapterListView: View {
         }
     }
 
-    /// 【v1.1.19】继续播放：从当前集或上次听到的集续播，没有记录则播第一集
+    /// 继续播放：从本书最近播放记录续播（当前集属于本书时优先），没有记录则播第一集
     private func resumePlay(item: LibraryItem) async {
-        let cur = player.currentEpisodeURL ?? ""
-        let target = cur.isEmpty ? item.lastPlayedEpisodeURL : cur
+        let target = resumeTargetURL(item)
         let ep = item.episodes.first { $0.url == target } ?? item.episodes.first
         guard let ep, let source = registry.source(byID: item.sourceID) else { return }
         let info = await Task.detached { source.engine.audioInfo(source, episodeUrl: ep.url) }.value
