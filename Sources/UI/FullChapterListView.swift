@@ -201,12 +201,10 @@ struct FullChapterListView: View {
                     .onAppear {
                         locateCurrent(proxy)
                         // 【v1.1.27】从下载记录加载本书已下载集，章节右侧显示橙色对勾（对齐 5.8.1）
-                        if let item {
-                            let localIDs = Set(DownloadStore.shared.items
-                                .filter { $0.sourceID == item.sourceID && $0.bookTitle == item.book.title }
-                                .map { $0.episodeURL })
-                            downloaded = localIDs
-                        }
+                        let localIDs = Set(DownloadStore.shared.items
+                            .filter { $0.sourceID == item.sourceID && $0.bookTitle == item.book.title }
+                            .map { $0.episodeURL })
+                        downloaded = localIDs
                         Task { await loadRealCover() }
                     }
                     .onChange(of: locateTick) { _ in
