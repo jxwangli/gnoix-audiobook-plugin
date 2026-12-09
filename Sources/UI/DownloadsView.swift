@@ -134,9 +134,9 @@ struct DownloadsView: View {
     @ViewBuilder
     private func detailDestination(for g: DownloadBookGroup) -> some View {
         if let full = library.items.first(where: { $0.sourceID == g.sourceID && $0.book.title == g.bookTitle }) {
-            FullChapterListView(focusItem: full)
+            FullChapterListView(focusItem: full, embedded: true)
         } else {
-            FullChapterListView(focusItem: makeStandaloneItem(for: g))
+            FullChapterListView(focusItem: makeStandaloneItem(for: g), embedded: true)
         }
     }
 
