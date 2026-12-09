@@ -90,6 +90,8 @@ struct LibraryView: View {
 /// - 正在播放的书（isPlaying）→ 全屏整页目录详情页（对齐 5.8.1 播放中书的点击行为）
 /// - 其它书 → BookDetailView（封面/作者/演播那页）
 /// 环境对象由 RootView 统一注入，这里直接转发即可。
+/// 【v1.1.15】本路由是 push 进 NavigationStack，传 embedded=true 让详情页关掉自带
+/// mini player/返回箭头/TabBar，用底层全局那一份，消除重叠。
 @MainActor
 private struct BookDetailRouter: View {
     let item: LibraryItem
@@ -97,9 +99,10 @@ private struct BookDetailRouter: View {
 
     var body: some View {
         if isPlaying {
-            FullChapterListView(focusItem: item)
+            FullChapterListView(focusItem: item, embedded: true)
         } else {
             BookDetailView(item: item)
+                .toolbar(.hidden, for: .tabBar)
         }
     }
 }

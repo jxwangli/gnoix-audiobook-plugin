@@ -8,7 +8,14 @@ import SwiftUI
 struct FullChapterListView: View {
     /// 从书架/详情页跳入时指定书；nil = 用当前正在播放的书（播放页右上角入口）
     let focusItem: LibraryItem?
-    init(focusItem: LibraryItem? = nil) { self.focusItem = focusItem }
+    /// 【v1.1.15】true=被 push 进已有 NavigationStack（书架点名/半屏详情页按钮）。
+    /// 此时底层已有全局 MiniPlayer、系统返回按钮、插件 TabBar，本页须关掉自带的那几份，避免重叠。
+    /// false=被 fullScreenCover 全屏呈现（播放页右上角目录），底层被盖住，保持自带 mini player + 返回箭头。
+    let embedded: Bool
+    init(focusItem: LibraryItem? = nil, embedded: Bool = false) {
+        self.focusItem = focusItem
+        self.embedded = embedded
+    }
 
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
@@ -125,16 +132,24 @@ struct FullChapterListView: View {
             }
 
             // 底部固定迷你播放条（对齐官方整页目录）
-            if !player.currentURL.isEmpty {
+            // 【v1.1.15】embedded(push) 时底层已有全局 MiniPlayer，关掉自带避免两层重叠；
+            // fullScreenCover 时底层被盖住，保留自带这份。
+            if !embedded && !player.currentURL.isEmpty {
                 MiniPlayerView()
                     .overlay(alignment: .top) { Divider() }
             }
         }
         .navigationTitle(item.map { "共 \($0.episodes.count) 集" } ?? "目录")
         .navigationBarTitleDisplayMode(.inline)
+        // 【v1.1.15】embedded(push) 时隐藏插件 TabBar（底层 TabView 自带），只留宿主 tab；
+        // fullScreenCover 时已是全屏，无需处理。
+        .toolbar(embedded ? .hidden : .automatic, for: .tabBar)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+            // 【v1.1.15】embedded(push) 时系统已有返回按钮，去掉自带 chevron 避免两个「<」重叠。
+            if !embedded {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 16) {
