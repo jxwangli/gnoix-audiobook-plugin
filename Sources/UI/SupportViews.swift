@@ -180,9 +180,6 @@ struct BookDetailView: View {
         } // ScrollViewReader
         .navigationTitle(item.book.title)
         .navigationBarTitleDisplayMode(.inline)
-        // 【v1.1.17】对齐 5.8.1：详情页底部显示宿主全局 TabBar（音乐/小说/听书/红果/设置）。
-        // RootView 为第一界面隐藏了宿主 TabBar，这里在详情页单独恢复（第一界面仍只留插件一行）。
-        .toolbar(.visible, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

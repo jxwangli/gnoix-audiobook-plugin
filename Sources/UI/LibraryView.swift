@@ -59,11 +59,11 @@ struct LibraryView: View {
                 }
             }
             .navigationBarHidden(true)
-            // 【v1.1.17】对齐 5.8.1：点书名/右上角目录/半屏详情页三入口统一进
-            // BookDetailView（封面/作者/演播/状态/开始播放/倒序显示/本书设置/搜索章节/带序号目录）。
-            // 撤销 v1.1.14 的播放态分流——无论是否在播，详情页都应是同一个封面详情样式。
+            // 【v1.1.14】对齐 5.8.1：点书名按播放状态分流——
+            // 正在播放的书 → 全屏整页目录详情页；其它书 → 封面/作者/演播详情页。
+            // 用 isPlaying 参数在 push 时锁定判断，避免「在封面页点播放后 currentItemID 变化导致当前页自动跳走」。
             .navigationDestination(for: LibraryItem.self) { item in
-                BookDetailView(item: item)
+                BookDetailRouter(item: item, isPlaying: player.currentItemID == item.id)
             }
         }
         // 【v1.4.0】详情页「书签」：切到书签二级 tab
@@ -83,6 +83,27 @@ struct LibraryView: View {
     private func refreshProgress() {
         // 触发一次 UI 刷新（进度数据本身由播放器实时写入）
         library.objectWillChange.send()
+    }
+}
+
+/// 【v1.1.14】书架点名分流路由：
+/// - 正在播放的书（isPlaying）→ 全屏整页目录详情页（对齐 5.8.1 播放中书的点击行为）
+/// - 其它书 → BookDetailView（封面/作者/演播那页）
+/// 环境对象由 RootView 统一注入，这里直接转发即可。
+/// 【v1.1.15】本路由是 push 进 NavigationStack，传 embedded=true 让详情页关掉自带
+/// mini player/返回箭头/TabBar，用底层全局那一份，消除重叠。
+@MainActor
+private struct BookDetailRouter: View {
+    let item: LibraryItem
+    let isPlaying: Bool
+
+    var body: some View {
+        if isPlaying {
+            FullChapterListView(focusItem: item, embedded: true)
+        } else {
+            BookDetailView(item: item)
+                .toolbar(.hidden, for: .tabBar)
+        }
     }
 }
 

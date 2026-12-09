@@ -188,7 +188,7 @@ public final class SourceRegistry: ObservableObject {
                 Task { @MainActor in self?.appendLog(line) }
             }
             engine.loadScripts(pkg.scripts)
-            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.17 · 详情页对齐5.8.1图1:书架点名/播放页右上角目录/半屏详情页三入口统一进封面详情页(封面/作者/演播/状态/开始播放/倒序显示/本书设置/搜索章节/带序号目录),撤销播放态分流与全屏目录详情页,详情页底部恢复宿主TabBar; 启动第一界面有播放记录常驻迷你条,隐藏宿主TabBar只留插件一行; 已听完记录/自动定位当前集/书源测活/后台播放/自动换源/下一集预热/修复搜索并发崩溃/书架合并同名/对齐5.8.1真图")
+            engine.onLog?("[版本] 插件包 v\(plugin.version) · 兼容层 1.1.18 · 修正详情页方向看反:5.8.1详情页实为凡人修仙传样式(继续播放/分段标签/共N集/章节无序号/准星定位/底部仅迷你条),撤销v1.1.17统一到封面详情页(无敌剑域样式),回退到播放态分流(书架点正在播的书/播放页右上角目录/半屏详情页→全屏整页目录FullChapterListView,未播的书→封面详情页); 启动第一界面有播放记录常驻迷你条,隐藏宿主TabBar只留插件一行; 已听完记录/自动定位当前集/书源测活/后台播放/自动换源/下一集预热/修复搜索并发崩溃/书架合并同名/对齐5.8.1真图")
             newEngines.append(engine)
             // 记录每个源所属插件的脚本，供聚合搜索懒创建独立引擎。
             for src in engine.sources { scriptsBySourceID[src.id] = pkg.scripts }
