@@ -78,8 +78,6 @@ struct PlayerView: View {
     @State private var showEpisodes = false
     @State private var showFullChapters = false      // 【v1.1.11】右上角列表 → 全屏整页目录
     @State private var showSkip = false              // 【v1.1.4】片头尾设置
-    @State private var showSourceSwitch = false      // 【v1.1.7】换源面板
-    @State private var isSwitching = false
     @State private var bookmarkNote = ""
     @State private var showBookmarkAdded = false
     @State private var coverExpanded = false   // 【v1.3.0】GestureCover：点击封面放大
@@ -194,8 +192,7 @@ struct PlayerView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 16) {
-                        // 【v1.1.7】一键换源：当前源播不了时切到其他书源的同名书继续播
-                        Button { showSourceSwitch = true } label: { Image(systemName: "arrow.triangle.swap") }
+                        // 【v1.1.29】按用户要求移除播放页右上角「换源」入口，仅保留书签 + 整页目录
                         Button { showBookmarks = true } label: { Image(systemName: "bookmark") }
                         // 【v1.1.11】右上角列表 → 全屏整页目录（区别于「目录」胶囊的半屏目录）
                         Button { showFullChapters = true } label: { Image(systemName: "list.bullet") }
@@ -222,20 +219,6 @@ struct PlayerView: View {
             }
             .sheet(isPresented: $showSkip) {
                 SkipIntroSheet().environmentObject(settings).environmentObject(player)
-            }
-            // 【v1.1.7】换源面板：搜索其他书源的同名书，点选后切源继续播
-            .sheet(isPresented: $showSourceSwitch) {
-                SourceSwitchSheet(currentItemID: player.currentItemID,
-                                  currentEpisodeURL: player.currentEpisodeURL,
-                                  currentSourceID: player.currentSourceID) { alt in
-                    showSourceSwitch = false
-                    guard let alt else { return }
-                    isSwitching = true
-                    player.play(url: alt.url, title: alt.title, headers: alt.headers,
-                                itemID: alt.itemID, episodeURL: alt.episodeURL,
-                                resumeAt: alt.resumeAt, coverURL: alt.coverURL)
-                }
-                .environmentObject(registry)
             }
             // 【v1.1.13】详情页=全屏整页目录：覆盖播放页整屏；与书架点书名、半屏「详情页」同一页
             .fullScreenCover(isPresented: $showFullChapters) {
