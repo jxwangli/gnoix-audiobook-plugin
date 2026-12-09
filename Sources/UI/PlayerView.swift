@@ -205,7 +205,8 @@ struct PlayerView: View {
             // Sheets
             .sheet(isPresented: $showSpeed) { SpeedSheet().environmentObject(player) }
             .sheet(isPresented: $showVolume) { VolumeSheet().environmentObject(player) }
-            .sheet(isPresented: $showSleep) { SleepTimerSheet().environmentObject(player) }
+            // 【v1.1.28】补注入 settings：SleepTimerSheet 新增「定时结束前渐弱」开关读取设置
+            .sheet(isPresented: $showSleep) { SleepTimerSheet().environmentObject(player).environmentObject(settings) }
             .sheet(isPresented: $showBookmarks) {
                 BookmarkSheet()
                     .environmentObject(player)
@@ -471,8 +472,13 @@ struct SleepTimerSheet: View {
                         get: { settings.sleepResume },
                         set: { settings.setSleepResume($0) }
                     ))
+                    // 【v1.1.28】官方：定时结束前渐弱
+                    Toggle("定时结束前渐弱", isOn: Binding(
+                        get: { settings.sleepFade },
+                        set: { settings.setSleepFade($0) }
+                    ))
                 } footer: {
-                    Text("开启后，定时到点会暂停一会儿再自动续播，并按原时长重新计时。")
+                    Text("「接着播」到点会暂停一会儿再自动续播并重新计时；「渐弱」会在最后 10 秒把音量缓缓降到 0。")
                 }
                 if player.sleepTimerRemaining != nil {
                     Section {
@@ -633,11 +639,43 @@ struct EpisodeListSheet: View {
                     // 不再从顶部第1集开始。用 ScrollViewReader + 当前集 URL 滚动。
                     ScrollViewReader { proxy in
                     List {
-                        // 【v1.1.11】对齐 5.8.1 半屏「目录」：副标题「正在播第 N 集 · 共 M 集」，
-                        // 无分段标签 / 无状态行 / 无倒序；章节行带【序号】+ 当前集小喇叭。
+                        // 【v1.1.11】对齐 5.8.1 半屏「目录」：副标题「正在播第 N 集 · 共 M 集」
                         Section {
-                            Text("正在播第 \(currentIndex) 集 · 共 \(item.episodes.count) 集")
-                                .font(.caption).foregroundColor(.secondary)
+                            HStack {
+                                Text("正在播第 \(currentIndex) 集 · 共 \(item.episodes.count) 集")
+                                    .font(.caption).foregroundColor(.secondary)
+                                Spacer()
+                                // 【v1.1.28】补齐半屏选集的搜索/倒序入口（完整版在 FullChapterListView）
+                                Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass").font(.caption) }
+                                Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down").font(.caption) }
+                            }
+                        }
+
+                        // 【v1.1.28】章节搜索框（对齐 5.8.1 EpisodeListSheet 筛选章节）
+                        if showSearch {
+                            Section {
+                                TextField("筛选章节标题", text: $chapterFilter).textFieldStyle(.roundedBorder)
+                            }
+                        }
+
+                        // 【v1.1.28】分段标签 全部 / 1-50 / 51-100…（对齐 5.8.1）
+                        if segments.count > 1 {
+                            Section {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(segments.indices, id: \.self) { i in
+                                            Button { selectedSegment = i } label: {
+                                                Text(segments[i].label).font(.caption2)
+                                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                                    .background(selectedSegment == i ? Color.orange.opacity(0.18) : Color(.secondarySystemBackground))
+                                                    .foregroundColor(selectedSegment == i ? .orange : .primary)
+                                                    .cornerRadius(12)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         // 章节列表（带序号）

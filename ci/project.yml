@@ -45,6 +45,8 @@ targets:
       - sdk: MediaPlayer.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      # 【v1.1.28】摇一摇重新计时（对齐 5.8.1 ShakeDetector）
+      - sdk: CoreMotion.framework
     settings:
       configs:
         Debug: &base_settings

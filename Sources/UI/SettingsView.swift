@@ -8,6 +8,7 @@ struct SettingsView: View {
     @EnvironmentObject private var registry: SourceRegistry
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var bookmarks: BookmarksStore
+    @EnvironmentObject private var player: AudioPlayerManager   // 【v1.1.28】摇一摇开关联动传感器启停
     @State private var showClearConfirm = false
     @State private var showClearRecordsConfirm = false
     @State private var cacheSize: Double = 0
@@ -77,7 +78,15 @@ struct SettingsView: View {
                         Text("60 分钟").tag(60)
                     }
                     Toggle("定时结束后接着播", isOn: Binding(get: { settings.sleepResume }, set: settings.setSleepResume))
-                    Text("开始播放时自动开始计时，到点暂停。开启「接着播」后，到点暂停会自动续播并重新计时。")
+                    // 【v1.1.28】官方：定时结束前渐弱
+                    Toggle("定时结束前渐弱", isOn: Binding(get: { settings.sleepFade }, set: settings.setSleepFade))
+                    // 【v1.1.28】官方：导航播报时压低音量 / 摇一摇重新计时
+                    Toggle("导航播报时压低音量", isOn: Binding(get: { settings.duckOnNavigation }, set: settings.setDuckOnNavigation))
+                    Toggle("摇一摇重新计时", isOn: Binding(
+                        get: { settings.shakeToResetTimer },
+                        set: { settings.setShakeToResetTimer($0); player.refreshShakeDetection() }
+                    ))
+                    Text("开始播放时自动开始计时，到点暂停。「接着播」到点暂停后续播并重新计时；「渐弱」最后 10 秒把音量缓缓降到 0；「摇一摇」睡前摇一下手机即可重新计时。")
                         .font(.caption2).foregroundColor(.secondary)
                 }
 
@@ -179,7 +188,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.1.27").fontWeight(.semibold).foregroundColor(.orange)
+                        Text("1.1.28").fontWeight(.semibold).foregroundColor(.orange)
                     }
                 }
             }

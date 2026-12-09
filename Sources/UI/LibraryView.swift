@@ -70,6 +70,10 @@ struct LibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
             tab = .bookmarks
         }
+        // 【v1.1.28】修复断链：宿主 openHistory() → 切到「最近播放」二级 tab（与 openBookmarks 对称）
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenHistory)) { _ in
+            tab = .recent
+        }
         // 【v1.1.12】半屏目录「详情页」：切到书架 tab 并 push 对应书籍详情
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookDetail)) { note in
             guard let id = note.object as? String,
@@ -183,10 +187,9 @@ private struct ShelfTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(visibleItems) { item in
-                            NavigationLink(value: item) {
-                                LibraryRow(item: item)
-                            }
-                            .buttonStyle(.plain)
+                            // 【v1.1.28】NavigationLink 移入 LibraryRow 内部，只包「封面+文字」，
+                            // 播放键独立于导航之外，避免点播放键误进详情。
+                            LibraryRow(item: item)
                             .contextMenu {
                                 Button { moveItem = item } label: { Label("移动到分类", systemImage: "folder") }
                                 Button(role: .destructive) { library.remove(item) } label: { Label("从书架移除", systemImage: "trash") }
@@ -254,10 +257,8 @@ private struct RecentTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(library.recentlyPlayed) { item in
-                            NavigationLink(value: item) {
-                                LibraryRow(item: item)
-                            }
-                            .buttonStyle(.plain)
+                            // 【v1.1.28】同书架页：NavigationLink 只包信息区，播放键独立
+                            LibraryRow(item: item)
                             Divider().padding(.leading, 76)
                         }
                     }
@@ -299,27 +300,34 @@ struct LibraryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
-                .frame(width: 56, height: 76).clipped().cornerRadius(6)
+            // 【v1.1.28】NavigationLink 只包封面+文字信息区；右侧播放键独立，
+            // 点击播放键不再被外层导航捕获（真机点播放键不会误进详情页）。
+            NavigationLink(value: item) {
+                HStack(spacing: 12) {
+                    CoverImage(url: item.book.coverUrl, sourceID: item.sourceID, fallbackTitle: item.book.title)
+                        .frame(width: 56, height: 76).clipped().cornerRadius(6)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(item.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
 
-                // 官方：作者/播者 · 来源
-                let presenter = item.book.artist.isEmpty ? item.book.author : item.book.artist
-                if !presenter.isEmpty || !sourceName.isEmpty {
-                    Text([presenter, sourceName].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                }
+                        // 官方：作者/播者 · 来源
+                        let presenter = item.book.artist.isEmpty ? item.book.author : item.book.artist
+                        if !presenter.isEmpty || !sourceName.isEmpty {
+                            Text([presenter, sourceName].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                        }
 
-                // 官方：橙红集数进度（仅播放过才显示）
-                if !item.episodes.isEmpty && (item.episodeProgress.values.contains { $0 > 0 }) {
-                    Text(progressText + (item.isFinished ? " · 已完成" : ""))
-                        .font(.caption.weight(.medium)).foregroundColor(.orange).lineLimit(1)
-                } else if !item.book.status.isEmpty {
-                    Text(item.book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                        // 官方：橙红集数进度（仅播放过才显示）
+                        if !item.episodes.isEmpty && (item.episodeProgress.values.contains { $0 > 0 }) {
+                            Text(progressText + (item.isFinished ? " · 已完成" : ""))
+                                .font(.caption.weight(.medium)).foregroundColor(.orange).lineLimit(1)
+                        } else if !item.book.status.isEmpty {
+                            Text(item.book.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                        }
+                    }
                 }
             }
+            .buttonStyle(.plain)
 
             Spacer(minLength: 4)
 

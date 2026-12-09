@@ -195,8 +195,10 @@ struct SourceBookDetailView: View {
     @State private var downloaded: Set<String> = []
     // 【v1.4.0】官方「更多菜单」：更换封面/刷新章节/搜索其它源/书签/下载全部/按区间下载
     @State private var showBookSettings = false
-    @State private var showMoreMenu = false
+    // 【v1.1.28】删除死代码 showMoreMenu（官方「更多菜单」已用 ellipsis Menu 实现，该状态从未使用）
     @State private var showRangeDownload = false
+    @State private var showChapterRule = false   // 【v1.1.28】章节规则
+    @State private var showPrecache = false      // 【v1.1.28】批量预缓存
     @State private var rangeFrom = ""
     @State private var rangeTo = ""
     @State private var batchDownloading = false
@@ -223,9 +225,11 @@ struct SourceBookDetailView: View {
     }
     @State private var selectedSegment = 0
 
-    /// 应用：分段 → 搜索 → 正倒序
+    /// 应用：章节规则 → 分段 → 搜索 → 正倒序
     private var displayEpisodes: [SstsEpisode] {
-        var base = episodes
+        // 【v1.1.28】先应用章节规则（对齐 5.8.1 ChapterRuleSheet），URL 不变
+        let rule = ChapterRuleStore.shared.rule(for: itemID)
+        var base = rule.mode == 0 ? episodes : ChapterRuleStore.shared.apply(itemID, to: episodes)
         if selectedSegment > 0, selectedSegment < segments.count, let range = segments[selectedSegment].range {
             base = Array(base[range])
         }
@@ -368,6 +372,9 @@ struct SourceBookDetailView: View {
                     Button { showBookmarksForBook() } label: { Label("书签", systemImage: "bookmark") }
                     Button { Task { await downloadAll() } } label: { Label("下载全部章节", systemImage: "square.and.arrow.down") }
                     Button { showRangeDownload = true } label: { Label("按区间下载...", systemImage: "arrow.down.circle") }
+                    // 【v1.1.28】批量预缓存 / 章节规则（对齐 5.8.1 PrecacheSheet / ChapterRuleSheet）
+                    Button { showPrecache = true } label: { Label("批量预缓存...", systemImage: "bolt.horizontal") }
+                    Button { showChapterRule = true } label: { Label("章节规则...", systemImage: "text.badge.star") }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -381,6 +388,16 @@ struct SourceBookDetailView: View {
         }
         .sheet(isPresented: $showRangeDownload) {
             rangeDownloadSheet
+        }
+        // 【v1.1.28】章节规则 Sheet
+        .sheet(isPresented: $showChapterRule) {
+            ChapterRuleSheet(itemID: itemID, bookTitle: book.title, episodes: episodes)
+        }
+        // 【v1.1.28】批量预缓存 Sheet（用当前详情构造临时 LibraryItem）
+        .sheet(isPresented: $showPrecache) {
+            NavigationStack {
+                PrecacheSheet(item: temporaryItem()).environmentObject(registry)
+            }
         }
         .overlay(alignment: .bottom) {
             if batchDownloading {
@@ -508,6 +525,13 @@ struct SourceBookDetailView: View {
         var x = b
         if x.coverUrl.isEmpty { x.coverUrl = effectiveCover }
         return x
+    }
+
+    /// 【v1.1.28】发现页详情构造临时 LibraryItem，供批量预缓存使用（真实分集列表）
+    private func temporaryItem() -> LibraryItem {
+        let lastURL = library.items.first(where: { $0.id == itemID })?.lastPlayedEpisodeURL ?? ""
+        return LibraryItem(sourceID: sourceID, book: withCover(book), episodes: episodes,
+                           lastPlayedEpisodeURL: lastURL)
     }
 
     private func loadDetail() async {

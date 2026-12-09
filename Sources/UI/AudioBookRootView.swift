@@ -110,6 +110,10 @@ public struct AudioBookRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookmarks)) { _ in
             selection = 0
         }
+        // 【v1.1.28】修复断链：宿主 openHistory() → 切书架 Tab，落点由 LibraryView 处理（最近播放）
+        .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenHistory)) { _ in
+            selection = 0
+        }
         // 【v1.1.11】半屏目录「详情页」：收起播放页并切到书架，由 LibraryView 打开对应详情
         .onReceive(NotificationCenter.default.publisher(for: .audiobookOpenBookDetail)) { _ in
             player.isPlayerExpanded = false

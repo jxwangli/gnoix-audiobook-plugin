@@ -24,6 +24,9 @@ public final class AppSettingsStore: ObservableObject {
     @Published public var skipSilence: Bool = false        // 跳过静音
     @Published public var sleepMinutes: Int = 0            // 定时关闭（分钟，0=关闭）
     @Published public var sleepResume: Bool = false        // 【v1.7.0】定时结束后接着播（暂停后自动续播）
+    @Published public var sleepFade: Bool = false          // 【v1.1.28】定时结束前渐弱（对齐 5.8.1「定时结束前渐弱」）
+    @Published public var duckOnNavigation: Bool = false   // 【v1.1.28】导航播报等响起时压低音量（对齐 5.8.1 导航闪避）
+    @Published public var shakeToResetTimer: Bool = false  // 【v1.1.28】摇一摇重新计时（对齐 5.8.1 ShakeDetector）
     @Published public var cacheLimitMB: Int = 0            // 【v1.7.0】缓存上限（MB，0=不限）
 
     // —— 搜索 ——
@@ -74,6 +77,9 @@ public final class AppSettingsStore: ObservableObject {
         skipSilence = flag("silence")
         sleepMinutes = num("sleep")
         sleepResume = flag("sleepResume")
+        sleepFade = flag("sleepFade")
+        duckOnNavigation = flag("duckNav")
+        shakeToResetTimer = flag("shakeReset")
         cacheLimitMB = num("cacheLimit")
         searchConcurrency = num("concur"); if searchConcurrency <= 0 { searchConcurrency = 4 }
         searchTimeout = num("timeout"); if searchTimeout <= 0 { searchTimeout = 12 }
@@ -94,6 +100,9 @@ public final class AppSettingsStore: ObservableObject {
     public func setSkipSilence(_ v: Bool) { skipSilence = v; set(v, "silence") }
     public func setSleep(_ v: Int) { sleepMinutes = v; set(v, "sleep") }
     public func setSleepResume(_ v: Bool) { sleepResume = v; set(v, "sleepResume") }
+    public func setSleepFade(_ v: Bool) { sleepFade = v; set(v, "sleepFade") }
+    public func setDuckOnNavigation(_ v: Bool) { duckOnNavigation = v; set(v, "duckNav") }
+    public func setShakeToResetTimer(_ v: Bool) { shakeToResetTimer = v; set(v, "shakeReset") }
     public func setCacheLimit(_ v: Int) {
         cacheLimitMB = v; set(v, "cacheLimit")
         AudioFileCache.limitBytes = v > 0 ? Int64(v) * 1024 * 1024 : 0

@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.1.27"
+            version: "1.1.28"
         )
     }
 
@@ -42,6 +42,8 @@ public final class AudioBookModule: GnoixModule {
         LocalFilesStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         DownloadStore.shared.configure(dataDirectory: context.storage.dataDirectory)
         CoverLoader.shared.configure(dataDirectory: context.storage.dataDirectory)
+        // 【v1.1.28】章节规则存储（对齐 5.8.1 ChapterRuleSheet）
+        ChapterRuleStore.shared.configure(dataDirectory: context.storage.dataDirectory)
 
         // 【v1.8.0】注入「下一集」解析器：从书架当前书的 episodes 找到下一集，解析音频地址并播放。
         // 这样 MiniPlayer 的下一集按钮、播完自动续播、播放页下一集按钮三处共用同一逻辑，

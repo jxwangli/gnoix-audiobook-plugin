@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Combine
 import SwiftUI
+import CoreMotion
 
 /// 【v1.8.0】自动下一集描述：由模块注入的 provider 解析后交给播放器播放。
 /// 之所以用闭包而非播放器直接依赖 SourceRegistry，是为了保持播放器与书源层的解耦，
@@ -92,6 +93,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var sleepTimer: Timer?
     private var sleepResumeMinutes: Int = 0        // 【v1.7.0】定时结束后接着播：记住原定时时长
     private var sleepResumeEnabled: Bool = false   // 【v1.7.0】是否开启"定时结束后接着播"
+    // 【v1.1.28】定时结束前渐弱：最后 10 秒线性把音量降到 0（对齐 5.8.1「定时结束前渐弱」）
+    private let sleepFadeSeconds = 10
+    private var sleepFadeBaseVolume: Float? = nil  // 渐弱开始前的音量，用于恢复
     @Published public private(set) var currentItemID: String?
     /// 【v1.6.0】从 itemID（sourceID||bookUrl）解析出源 ID，供封面防盗链使用
     public var currentSourceID: String {
@@ -112,6 +116,12 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     private var nextObserverAdded = false
 
     private var dataDirectory: URL?
+    // 【v1.1.28】导航播报闪避：其他 App 音频（导航）响起时临时压低音量，结束恢复
+    private var duckedFromVolume: Float? = nil
+    private var secondaryAudioObserver: NSObjectProtocol?
+    // 【v1.1.28】摇一摇重新计时（对齐 5.8.1 ShakeDetector）
+    private let motionManager = CMMotionManager()
+    private var lastShakeTime: TimeInterval = 0
 
     public func configure(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -138,6 +148,84 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
                 Task { @MainActor in BackgroundAudioController.shared.endBackgroundTask() }
             }
+            // 【v1.1.28】导航播报闪避：系统 secondary audio hint 变化时压低/恢复音量
+            if secondaryAudioObserver == nil {
+                secondaryAudioObserver = NotificationCenter.default.addObserver(
+                    forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+                    object: nil, queue: .main) { [weak self] note in
+                        Task { @MainActor in self?.handleSecondaryAudioHint(note) }
+                    }
+            }
+            // 【v1.1.28】摇一摇重新计时：加速度计检测摇晃（未开启开关时不启动，省电）
+            startShakeDetectionIfNeeded()
+        }
+    }
+
+    /// 【v1.1.28】摇一摇检测：加速度突变超过阈值即视为一次摇晃，触发定时重新计时。
+    /// 开关关闭或硬件不支持时自动降级（不启动传感器，零开销）。
+    private func startShakeDetectionIfNeeded() {
+        guard AppSettingsStore.shared.shakeToResetTimer,
+              motionManager.isAccelerometerAvailable,
+              !motionManager.isAccelerometerActive else { return }
+        motionManager.accelerometerUpdateInterval = 0.1
+        motionManager.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let acc = data?.acceleration else { return }
+            let magnitude = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
+            guard magnitude > 2.3 else { return }
+            Task { @MainActor in self?.handleShake() }
+        }
+    }
+
+    private func stopShakeDetection() {
+        if motionManager.isAccelerometerActive { motionManager.stopAccelerometerUpdates() }
+    }
+
+    /// 摇一摇：定时关闭正在计时则按原时长重新计时（对齐官方「摇一摇重新计时」）
+    private func handleShake() {
+        let now = Date().timeIntervalSince1970
+        guard now - lastShakeTime > 1.2 else { return }  // 防抖：1.2 秒内只算一次
+        lastShakeTime = now
+        guard AppSettingsStore.shared.shakeToResetTimer, sleepTimerRemaining != nil,
+              sleepResumeMinutes > 0, isPlaying else { return }
+        setSleepTimer(minutes: sleepResumeMinutes, resume: sleepResumeEnabled)
+        AudioFileCache.onLog?("[摇一摇] 定时已重新计时 \(sleepResumeMinutes) 分钟")
+    }
+
+    /// 设置页开关变化后调用：动态启停加速度计
+    public func refreshShakeDetection() {
+        if AppSettingsStore.shared.shakeToResetTimer {
+            startShakeDetectionIfNeeded()
+        } else {
+            stopShakeDetection()
+        }
+    }
+
+    /// 【v1.1.28】导航播报等系统提示音响起时压低音量，结束后恢复。
+    /// 用 AVAudioSessionSilenceSecondaryAudioHint 判断：begin=他人开始播，end=结束。
+    private func handleSecondaryAudioHint(_ note: Notification) {
+        guard AppSettingsStore.shared.duckOnNavigation else {
+            unduckForNavigation()   // 开关关闭时确保恢复
+            return
+        }
+        guard let num = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? NSNumber,
+              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: num.uintValue) else { return }
+        switch hint {
+        case .begin:
+            guard duckedFromVolume == nil else { return }  // 已压低，避免重复
+            duckedFromVolume = volume
+            player?.volume = volume * 0.25
+        case .end:
+            unduckForNavigation()
+        @unknown default:
+            break
+        }
+    }
+
+    private func unduckForNavigation() {
+        if let base = duckedFromVolume {
+            volume = base
+            player?.volume = base
+            duckedFromVolume = nil
         }
     }
 
@@ -548,6 +636,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     }
 
     public func setVolume(_ newVolume: Float) {
+        // 【v1.1.28】用户手动调音量时清除导航 duck 基准，避免双重压低
+        duckedFromVolume = nil
         volume = min(max(newVolume, 0), 5)
         player?.volume = volume
     }
@@ -586,6 +676,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     /// 【v1.7.0】定时关闭；minutes=0 表示"本集播完暂停"；resume=开启定时结束后接着播
     public func setSleepTimer(minutes: Int, resume: Bool = false) {
         sleepTimer?.invalidate()
+        restoreFadeVolume()   // 【v1.1.28】重设定时前先恢复上一次渐弱前的音量
         sleepResumeEnabled = resume
         sleepResumeMinutes = minutes
         pauseAtEnd = (minutes == 0)
@@ -600,23 +691,30 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     private func startSleepCountdown(minutes: Int) {
         sleepTimer?.invalidate()
+        restoreFadeVolume()   // 【v1.1.28】新一轮倒计时先把音量还原
         sleepTimerRemaining = minutes * 60
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
                 guard var remaining = self.sleepTimerRemaining else { return }
                 remaining -= 1
+                // 【v1.1.28】定时结束前渐弱：最后 10 秒把音量线性降到 0
+                if AppSettingsStore.shared.sleepFade, remaining > 0, remaining <= self.sleepFadeSeconds {
+                    self.applyFade(remaining: remaining)
+                }
                 if remaining <= 0 {
                     self.pause()
                     self.sleepTimer?.invalidate()
                     self.sleepTimer = nil
                     if self.sleepResumeEnabled && self.sleepResumeMinutes > 0 {
                         // 官方"定时结束后接着播"：暂停后自动续播，并按原时长重新定时
+                        self.restoreFadeVolume()
                         self.sleepTimerRemaining = nil
                         self.player?.play()
                         self.isPlaying = true
                         self.startSleepCountdown(minutes: self.sleepResumeMinutes)
                     } else {
+                        self.restoreFadeVolume()
                         self.sleepTimerRemaining = nil
                     }
                 } else {
@@ -626,10 +724,29 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         }
     }
 
+    /// 【v1.1.28】把音量按剩余秒数线性降低；首次进入渐弱区间时记住基准音量
+    private func applyFade(remaining: Int) {
+        if sleepFadeBaseVolume == nil { sleepFadeBaseVolume = volume }
+        let base = sleepFadeBaseVolume ?? volume
+        let ratio = Float(max(0, remaining)) / Float(sleepFadeSeconds)
+        let target = max(0, base * ratio)
+        player?.volume = target
+    }
+
+    /// 【v1.1.28】恢复渐弱前的音量
+    private func restoreFadeVolume() {
+        if let base = sleepFadeBaseVolume {
+            volume = base
+            player?.volume = base
+            sleepFadeBaseVolume = nil
+        }
+    }
+
     public func cancelSleepTimer() {
         sleepTimer?.invalidate(); sleepTimer = nil; sleepTimerRemaining = nil
         sleepResumeEnabled = false
         pauseAtEnd = false
+        restoreFadeVolume()   // 【v1.1.28】取消定时立即恢复音量
     }
 
     private func handleEnded() {
@@ -662,5 +779,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
 
     deinit {
         sleepTimer?.invalidate()
+        // 【v1.1.28】释放摇一摇传感器与 secondary audio 监听
+        if motionManager.isAccelerometerActive { motionManager.stopAccelerometerUpdates() }
+        if let obs = secondaryAudioObserver { NotificationCenter.default.removeObserver(obs) }
     }
 }

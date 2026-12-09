@@ -33,6 +33,8 @@ struct FullChapterListView: View {
     // 「...」更多菜单相关（自 BookDetailView 迁入，避免功能丢失）
     @State private var showBookSettings = false
     @State private var showRangeDownload = false
+    @State private var showChapterRule = false   // 【v1.1.28】章节规则 Sheet
+    @State private var showPrecache = false      // 【v1.1.28】批量预缓存 Sheet
     @State private var rangeFrom = ""
     @State private var rangeTo = ""
     @State private var batchStatus = ""
@@ -41,6 +43,14 @@ struct FullChapterListView: View {
     @State private var detailArtist = ""
 
     private var item: LibraryItem? { focusItem ?? library.items.first { $0.id == player.currentItemID } }
+
+    /// 【v1.1.28】应用章节规则后的目录（对齐 5.8.1 ChapterRuleSheet）：
+    /// 只影响标题显示/过滤/排除，章节 URL 不变，播放/下载/进度不受影响。
+    private var effectiveEpisodes: [SstsEpisode] {
+        guard let item else { return [] }
+        let rule = ChapterRuleStore.shared.rule(for: item.id)
+        return rule.mode == 0 ? item.episodes : ChapterRuleStore.shared.apply(item.id, to: item.episodes)
+    }
 
     /// 【v1.1.19】有效封面（后台补全优先）
     private var effectiveCover: String {
@@ -74,9 +84,10 @@ struct FullChapterListView: View {
         return (item.episodes.firstIndex { $0.url == url } ?? -1) + 1
     }
 
-    /// 官方分段标签：全部 / 1-50 / 51-100 …
+    /// 官方分段标签：全部 / 1-50 / 51-100 …（基于规则处理后的章节）
     private var segments: [(label: String, range: ClosedRange<Int>?)] {
-        guard let eps = item?.episodes, !eps.isEmpty else { return [] }
+        let eps = effectiveEpisodes
+        guard !eps.isEmpty else { return [] }
         var arr: [(String, ClosedRange<Int>?)] = [("全部", nil)]
         var start = 0
         while start < eps.count {
@@ -94,7 +105,8 @@ struct FullChapterListView: View {
     }
 
     private var filteredEpisodes: [EpisodePair] {
-        guard let eps = item?.episodes else { return [] }
+        let eps = effectiveEpisodes
+        guard !eps.isEmpty else { return [] }
         let kw = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
         var pairs = eps.enumerated().filter { _, ep in
             kw.isEmpty || ep.title.localizedCaseInsensitiveContains(kw)
@@ -157,11 +169,16 @@ struct FullChapterListView: View {
                         // 【v1.1.19】共 N 集 + 定位/搜索/倒序（对齐 5.8.1：标题与图标在页内，不在导航栏）
                         Section {
                             HStack {
-                                Text("共 \(item.episodes.count) 集").font(.subheadline.bold())
+                                Text("共 \(effectiveEpisodes.count) 集").font(.subheadline.bold())
+                                if ChapterRuleStore.shared.rule(for: item.id).mode != 0 {
+                                    Text("· 已应用章节规则").font(.caption2).foregroundColor(.orange)
+                                }
                                 Spacer()
                                 Button { locateTick += 1 } label: { Image(systemName: "scope") }
                                 Button { showSearch.toggle() } label: { Image(systemName: "magnifyingglass") }
                                 Button { reversed.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
+                                // 【v1.1.28】章节规则入口（对齐 5.8.1 ChapterRuleSheet）
+                                Button { showChapterRule = true } label: { Image(systemName: "text.badge.star") }
                             }
                         }
                         // 分段标签（官方胶囊，横向滚动）
@@ -271,6 +288,10 @@ struct FullChapterListView: View {
                         } label: { Label("书签", systemImage: "bookmark") }
                         Button { Task { await downloadAll() } } label: { Label("下载全部章节", systemImage: "square.and.arrow.down") }
                         Button { showRangeDownload = true } label: { Label("按区间下载...", systemImage: "arrow.down.circle") }
+                        // 【v1.1.28】批量预缓存（对齐 5.8.1 PrecacheSheet）
+                        Button { showPrecache = true } label: { Label("批量预缓存...", systemImage: "bolt.horizontal") }
+                        // 【v1.1.28】章节规则（对齐 5.8.1 ChapterRuleSheet）
+                        Button { showChapterRule = true } label: { Label("章节规则...", systemImage: "text.badge.star") }
                     } label: { Image(systemName: "ellipsis") }
                 }
             }
@@ -304,6 +325,20 @@ struct FullChapterListView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showRangeDownload = false } } }
             }
             .presentationDetents([.medium])
+        }
+        // 【v1.1.28】章节规则 Sheet（对齐 5.8.1 ChapterRuleSheet）
+        .sheet(isPresented: $showChapterRule) {
+            if let item {
+                ChapterRuleSheet(itemID: item.id, bookTitle: item.book.title, episodes: item.episodes)
+            }
+        }
+        // 【v1.1.28】批量预缓存 Sheet（对齐 5.8.1 PrecacheSheet）
+        .sheet(isPresented: $showPrecache) {
+            if let item {
+                NavigationStack {
+                    PrecacheSheet(item: item).environmentObject(registry)
+                }
+            }
         }
     }
 
