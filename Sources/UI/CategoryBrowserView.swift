@@ -208,7 +208,10 @@ struct SourceBookDetailView: View {
     private var itemID: String { "\(sourceID)||\(book.bookUrl)" }
     private var statusMenuText: String {
         let s = detailStatus.isEmpty ? book.status : detailStatus
-        return "状态：\(s.isEmpty ? "连载中" : s) · \(episodes.count) 集"
+        let status = s.isEmpty ? "连载中" : s
+        // 【v1.1.31】书源 status 自带集数时不再重复拼接，避免「N集 · N集」
+        if status.contains("集") { return "状态：\(status)" }
+        return "状态：\(status) · \(episodes.count) 集"
     }
 
     /// 官方分段标签：全部 / 1-50 / 51-100 …（按 50 集一组）

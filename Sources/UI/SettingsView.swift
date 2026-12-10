@@ -188,7 +188,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.1.30").fontWeight(.semibold).foregroundColor(.orange)
+                        Text("1.1.31").fontWeight(.semibold).foregroundColor(.orange)
                     }
                 }
             }

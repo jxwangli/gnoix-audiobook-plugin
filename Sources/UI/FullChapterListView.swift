@@ -44,6 +44,14 @@ struct FullChapterListView: View {
 
     private var item: LibraryItem? { focusItem ?? library.items.first { $0.id == player.currentItemID } }
 
+    /// 【v1.1.31】菜单状态行：书源 status 常自带「已完结 · N集」，若再拼一次集数会显示成「N集 · N集」重复。
+    /// 已含「集」字则直接用 statusText，否则补集数。纯函数，避免重复显示。
+    private var menuStatusText: String {
+        let s = item?.statusText ?? ""
+        if s.contains("集") { return "状态：\(s)" }
+        return "状态：\(s) · \(item?.episodes.count ?? 0) 集"
+    }
+
     /// 【v1.1.28】应用章节规则后的目录（对齐 5.8.1 ChapterRuleSheet）：
     /// 只影响标题显示/过滤/排除，章节 URL 不变，播放/下载/进度不受影响。
     private var effectiveEpisodes: [SstsEpisode] {
@@ -275,7 +283,7 @@ struct FullChapterListView: View {
                     }
                     // 更多菜单（对齐 5.8.1 详情页「...」）
                     Menu {
-                        Label("状态：\(item?.statusText ?? "") · \(item?.episodes.count ?? 0) 集", systemImage: "info.circle")
+                        Label(menuStatusText, systemImage: "info.circle")
                         Divider()
                         Button { showBookSettings = true } label: { Label("本书设置 / 更换封面", systemImage: "gearshape") }
                         Button { Task { await refreshChapters() } } label: { Label("刷新章节", systemImage: "arrow.clockwise") }
