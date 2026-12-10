@@ -82,9 +82,8 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     /// 【v1.4.0】封面兜底：播放时若外部未给封面 URL，按书架书名异步搜索真实封面（对齐官方 CoverScraper）。
     /// 根因：guoguo/念音系书源仅在搜索/分类页返回封面，bookDetail 与自动续播链路封面为空 → 播放页显示"第"字占位。
     public var coverFallbackProvider: (@MainActor (_ itemID: String?) async -> String)?
-    /// 【v1.1.7】播放失败自动换源：直链下载/加载失败时调用，返回其他源的同集可播地址。
-    /// 由 AudioBookModule 注入，播放器保持与书源层解耦。
-    public var failoverProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?, _ title: String) async -> AutoNextEpisode?)?
+    /// 【v1.1.30】按用户要求移除「播放失败自动换源」：不再有 failoverProvider，
+    /// 音频下载/解码失败时直接提示失败，不做跨源自动重试。
     /// 【v1.1.7】下一集预热：当前集开始播放后后台调用，预取下一集直链缓存，切集秒开。
     public var prewarmProvider: (@MainActor (_ itemID: String?, _ episodeURL: String?) async -> Void)?
 
@@ -234,14 +233,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     public func play(url: String, title: String, headers: [String: String]? = nil,
                      itemID: String? = nil, episodeURL: String? = nil,
                      resumeAt: TimeInterval = 0, coverURL: String? = nil) {
-        play(url: url, title: title, headers: headers, itemID: itemID, episodeURL: episodeURL,
-             resumeAt: resumeAt, coverURL: coverURL, isFailoverRetry: false)
-    }
-
-    /// 内部实现：isFailoverRetry 标记本次是否为「换源重试」，防止失败换源无限递归。
-    private func play(url: String, title: String, headers: [String: String]?,
-                      itemID: String?, episodeURL: String?, resumeAt: TimeInterval,
-                      coverURL: String?, isFailoverRetry: Bool) {
+        // 【v1.1.30】移除自动换源后不再需要 isFailoverRetry 标记与内部重载，逻辑合入本方法。
         // 同一集续播不重载
         if url == currentURL, let player, resumeAt == 0, !isBuffering {
             player.play()
@@ -312,24 +304,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                 self.isBuffering = false
                 guard let local else {
                     AudioFileCache.onLog?("[播放] 音频下载失败 \(title)")
-                    // 【v1.1.7】播放失败自动换源：仅在首次失败时尝试，拿到其他源同集地址则无缝重试。
-                    if !isFailoverRetry, let provider = self.failoverProvider {
-                        self.currentTitle = "正在切换音源… \(title)"
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            guard let alt = await provider(itemID, episodeURL, title) else {
-                                self.currentTitle = "音频加载失败：\(title)"
-                                return
-                            }
-                            AudioFileCache.onLog?("[换源] \(title) → 源 \(alt.sourceID)")
-                            self.play(url: alt.url, title: alt.title, headers: alt.headers,
-                                      itemID: alt.itemID, episodeURL: alt.episodeURL,
-                                      resumeAt: alt.resumeAt, coverURL: alt.coverURL,
-                                      isFailoverRetry: true)
-                        }
-                    } else {
-                        self.currentTitle = "音频加载失败：\(title)"
-                    }
+                    // 【v1.1.30】按用户要求移除「播放失败自动换源」：下载失败直接提示，
+                    // 不再尝试跨音源重试。用户可手动切集/切源后再播。
+                    self.currentTitle = "音频加载失败：\(title)"
                     return
                 }
                 self.startLocalPlayback(localURL: local, title: title, resumeAt: effectiveResume)

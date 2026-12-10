@@ -12,7 +12,7 @@ public final class AudioBookModule: GnoixModule {
             title: "听书",
             iconSystemName: "headphones",
             order: 45,
-            version: "1.1.29"
+            version: "1.1.30"
         )
     }
 
@@ -74,13 +74,9 @@ public final class AudioBookModule: GnoixModule {
                                    resumeAt: resume, speed: pref.speed, sourceID: item.sourceID)
         }
 
-        // 【v1.1.7】播放失败自动换源 + 下一集预热
-        player.failoverProvider = { itemID, episodeURL, title in
-            let sid = itemID?.components(separatedBy: "||").first
-            if let sid, !sid.isEmpty { SourceRegistry.shared.recordFailure(sourceID: sid, reason: "播放失败: \(title)") }
-            return await SourceSwitchService.shared.switchSource(
-                itemID: itemID, episodeURL: episodeURL, title: title, excludeSourceID: sid)
-        }
+        // 【v1.1.30】按用户要求移除「播放失败自动换源」：不再注入 failoverProvider，
+        // 播放失败直接提示「音频加载失败」，切回其他源需用户手动操作。
+        // 保留下一集预热（prewarmProvider），仍用于切集秒开。
         player.prewarmProvider = { itemID, episodeURL in
             await SourceSwitchService.shared.prewarmNext(itemID: itemID, episodeURL: episodeURL)
         }
