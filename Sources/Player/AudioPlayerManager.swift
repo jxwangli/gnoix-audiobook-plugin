@@ -277,9 +277,18 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
         }
 
+        // 【v1.1.32】重听已听完的分集：播完后进度停在末尾，若仍按历史进度续播会
+        // seek 到结尾立即触发播完跳走（用户表现为"已听完的音频选过去听不了"）。
+        // 识别为已听完则清除旧进度/标记，从头播放；不影响未听完分集的正常断点续播。
+        var baseResume = resumeAt
+        if let iid = itemID, let ep = episodeURL,
+           LibraryStore.shared.isEpisodeFinished(itemID: iid, episodeURL: ep) {
+            LibraryStore.shared.restartEpisode(itemID: iid, episodeURL: ep)
+            baseResume = 0
+        }
         // 【v1.8.0】续播往回退：在设置中配置的秒数，让断点前几秒重新听
         let rewind = Double(max(0, AppSettingsStore.shared.resumeRewind))
-        let effectiveResume = max(0, resumeAt - rewind)
+        let effectiveResume = max(0, baseResume - rewind)
 
         // 【v1.8.0】默认定时：设置里配置了「默认定时」则开播即计时
         if AppSettingsStore.shared.sleepMinutes > 0, sleepTimerRemaining == nil {

@@ -252,6 +252,19 @@ public final class LibraryStore: ObservableObject {
         return it?.finishedEpisodes.contains(episodeURL) ?? false
     }
 
+    /// 【v1.1.32】重听已听完的分集：清除历史进度与「已听完」标记，使其从头播放并可正常续播本次重听。
+    /// 播完的分集进度停在末尾，若不清除会导致再次点播时 seek 到结尾立即跳走（表现为"听不了"）。
+    public func restartEpisode(itemID: String, episodeURL: String) {
+        var found = items.firstIndex(where: { $0.id == itemID })
+        if found == nil {
+            found = items.firstIndex(where: { $0.episodes.contains { $0.url == episodeURL } })
+        }
+        guard let idx = found, !episodeURL.isEmpty else { return }
+        items[idx].finishedEpisodes.remove(episodeURL)
+        items[idx].episodeProgress[episodeURL] = 0
+        save()
+    }
+
     /// 【v1.1.0】强制把节流中的进度落盘（暂停/切集/退出时调用，避免最后几秒丢失）
     public func flushProgress() {
         guard !lastSavedKey.isEmpty else { return }
