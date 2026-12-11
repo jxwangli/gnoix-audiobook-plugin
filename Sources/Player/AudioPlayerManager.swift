@@ -121,6 +121,9 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
     // 【v1.1.28】摇一摇重新计时（对齐 5.8.1 ShakeDetector）
     private let motionManager = CMMotionManager()
     private var lastShakeTime: TimeInterval = 0
+    // 【v1.1.33】系统音频中断（来电/闹钟）恢复播放：记录中断前是否在播，结束时据此恢复
+    private var wasPlayingBeforeInterruption = false
+    private var interruptionObserver: NSObjectProtocol?
 
     public func configure(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -155,8 +158,53 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                         Task { @MainActor in self?.handleSecondaryAudioHint(note) }
                     }
             }
+            // 【v1.1.33】系统音频中断（来电/闹钟）：结束时自动恢复播放（对齐音乐插件）
+            if interruptionObserver == nil {
+                interruptionObserver = NotificationCenter.default.addObserver(
+                    forName: AVAudioSession.interruptionNotification,
+                    object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] note in
+                        Task { @MainActor in self?.handleAudioInterruption(note) }
+                    }
+            }
             // 【v1.1.28】摇一摇重新计时：加速度计检测摇晃（未开启开关时不启动，省电）
             startShakeDetectionIfNeeded()
+        }
+    }
+
+    /// 【v1.1.33】系统音频中断处理（对齐音乐插件）：来电/闹钟开始会挂起本 App 的音频会话，
+    /// 结束后必须主动重新激活会话并恢复 AVPlayer，否则表现为"打断后不恢复播放"。
+    /// - began：记录中断前是否在播（只有当时在播，结束才恢复，避免把暂停态误唤醒）
+    /// - ended：仅当系统给出 shouldResume 建议 且 中断前在播时恢复；重设会话类别+激活+play。
+    private func handleAudioInterruption(_ note: Notification) {
+        guard let info = note.userInfo,
+              let typeNum = info[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
+        let type = AVAudioSession.InterruptionType(rawValue: typeNum.uintValue)
+        switch type {
+        case .began:
+            wasPlayingBeforeInterruption = isPlaying
+            AudioFileCache.onLog?("[中断] 音频会话中断开始，中断前播放=\(isPlaying)")
+        case .ended:
+            let optionNum = info[AVAudioSessionInterruptionOptionKey] as? NSNumber
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionNum?.uintValue ?? 0)
+                .contains(.shouldResume)
+            // 先同步会话状态：中断会令 AVAudioSession 失活，需重设类别并激活，否则 play 无声
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .default)
+            try? session.setActive(true, options: [])
+            if shouldResume && wasPlayingBeforeInterruption, let player, hasMiniTrack, !currentURL.isEmpty {
+                player.play()
+                player.rate = rate
+                isPlaying = true
+                // 恢复后重新写锁屏信息与速率（中断期间锁屏速率可能被系统清零）
+                BackgroundAudioController.shared.updateProgress(
+                    elapsed: currentTime, duration: duration, isPlaying: true)
+                AudioFileCache.onLog?("[中断] 音频会话中断结束，已自动恢复播放")
+            } else {
+                AudioFileCache.onLog?("[中断] 音频会话中断结束，保持暂停（shouldResume=\(shouldResume)，中断前播放=\(wasPlayingBeforeInterruption)）")
+            }
+            wasPlayingBeforeInterruption = false
+        @unknown default:
+            break
         }
     }
 
@@ -768,5 +816,7 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         // 【v1.1.28】释放摇一摇传感器与 secondary audio 监听
         if motionManager.isAccelerometerActive { motionManager.stopAccelerometerUpdates() }
         if let obs = secondaryAudioObserver { NotificationCenter.default.removeObserver(obs) }
+        // 【v1.1.33】释放系统音频中断监听
+        if let obs = interruptionObserver { NotificationCenter.default.removeObserver(obs) }
     }
 }
