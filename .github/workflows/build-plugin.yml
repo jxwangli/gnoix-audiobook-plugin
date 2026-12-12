@@ -216,9 +216,20 @@ jobs:
           set -e
           VER=$(python3 -c "import json;print(json.load(open('AudioBookPlugin/manifest.json'))['version'])")
           TAG="v${VER}"
-          PKG="AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin"
+          PKG_DIR="AudioBookPlugin/ci/out/AudioBookPlugin.gnoixplugin"
           ASSET="AudioBookPlugin_v${VER}.gnoixplugin"
-          cp "$PKG" "$ASSET"
+          # 产物是目录（manifest.json + framework），需打成 .gnoixplugin(zip) 才能作为 Release asset
+          python3 - "$PKG_DIR" "$ASSET" <<'PYEOF'
+          import zipfile, os, sys
+          pkg_dir, out = sys.argv[1], sys.argv[2]
+          assert os.path.isdir(pkg_dir), '产物目录不存在: ' + pkg_dir
+          with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
+              for root, dirs, files in os.walk(pkg_dir):
+                  for fn in files:
+                      fp = os.path.join(root, fn)
+                      zf.write(fp, os.path.relpath(fp, pkg_dir))
+          print('已打包 Release asset:', out, os.path.getsize(out), '字节')
+          PYEOF
           NOTES="听书插件 v${VER} · 自动构建发布，可在 Gnoix 插件管理页直接更新。
 
           更新说明详见插件内「设置 → 关于与更新说明」。"
