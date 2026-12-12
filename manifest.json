@@ -1,11 +1,11 @@
 {
   "id": "audiobook",
   "name": "听书",
-  "version": "1.1.34",
+  "version": "1.1.35",
   "apiVersion": 1,
   "entryClass": "GnoixAudioBookPlugin",
   "binaryPath": "AudioBookPlugin.framework/AudioBookPlugin",
   "author": "移植自 whykang/ssts--Android 插件体系",
   "details": "Gnoix 音频听书插件：内置 JavaScriptCore 与 ssts 宿主 API 兼容层，可直接导入 ssts 的 ZIP 源插件。",
-  "updateURL": null
+  "updateURL": "https://api.github.com/repos/jxwangli/gnoix-audiobook-plugin/releases/latest"
 }
