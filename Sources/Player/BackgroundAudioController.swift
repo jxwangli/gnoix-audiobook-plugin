@@ -19,6 +19,10 @@ final class BackgroundAudioController {
 
     /// 媒体键回调（由 AudioPlayerManager 注入，避免控制器依赖播放器单例造成循环引用）
     var onToggle: (() -> Void)?
+    /// 【v1.1.34】锁屏播放/暂停键分流：中断后 isPlaying 可能与真实状态不同步，
+    /// 用明确的 onPlay/onPause 避免 toggle 误判（点播放反而暂停）。
+    var onPlay: (() -> Void)?
+    var onPause: (() -> Void)?
     var onNext: (() -> Void)?
     var onPrevious: (() -> Void)?
     var onSkipForward: ((TimeInterval) -> Void)?
@@ -63,10 +67,15 @@ final class BackgroundAudioController {
 
         // MPRemoteCommand 回调在非主线程，统一切回 MainActor 访问隔离属性
         center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.onToggle?() }; return .success
+            // 【v1.1.34】播放键优先走强播放（确保会话激活+强制 play），未注入时回退 toggle
+            Task { @MainActor in
+                if let onPlay = self?.onPlay { onPlay() } else { self?.onToggle?() }
+            }; return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.onToggle?() }; return .success
+            Task { @MainActor in
+                if let onPause = self?.onPause { onPause() } else { self?.onToggle?() }
+            }; return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onToggle?() }; return .success

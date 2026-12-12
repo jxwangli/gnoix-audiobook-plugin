@@ -136,7 +136,12 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
             }
             // 【v1.1.8】后台播放：媒体键回调 + 切后台保活
             let bg = BackgroundAudioController.shared
+            // 【v1.1.34】锁屏「播放/暂停」命令走明确的强播放/强暂停：
+            // 音频中断后系统可能把 AVPlayer 暂停但 isPlaying 仍为 true，若锁屏点播放仍走 toggle，
+            // 会因误判为"在播"而执行暂停（用户表现为"锁屏点播放跳掉、要切回前台才能播"）。
             bg.onToggle = { [weak self] in self?.toggle() }
+            bg.onPlay = { [weak self] in self?.ensurePlaying() }
+            bg.onPause = { [weak self] in self?.ensurePaused() }
             bg.onNext = { [weak self] in Task { @MainActor in await self?.playAdjacent(delta: 1) } }
             bg.onPrevious = { [weak self] in Task { @MainActor in await self?.playAdjacent(delta: -1) } }
             bg.onSkipForward = { [weak self] sec in Task { @MainActor in await self?.skip(sec) } }
@@ -147,8 +152,16 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
                     BackgroundAudioController.shared.beginBackgroundTaskIfNeeded()
                 }
             }
-            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                Task { @MainActor in BackgroundAudioController.shared.endBackgroundTask() }
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    BackgroundAudioController.shared.endBackgroundTask()
+                    // 【v1.1.34】兜底：App 被别的音频 App 抢占期间若被系统挂起，interruption .ended 可能丢失
+                    // （真机日志只有"中断开始"无"恢复"）。回到前台时若仍有未消费的"中断前在播"意图
+                    // 且当前未在播，则激活会话恢复，避免"必须手动切前台再点播放"。
+                    guard let self, self.wasPlayingBeforeInterruption, !self.isPlaying else { return }
+                    self.wasPlayingBeforeInterruption = false
+                    self.ensurePlaying()
+                }
             }
             // 【v1.1.28】导航播报闪避：系统 secondary audio hint 变化时压低/恢复音量
             if secondaryAudioObserver == nil {
@@ -171,41 +184,110 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         }
     }
 
-    /// 【v1.1.33】系统音频中断处理（对齐音乐插件）：来电/闹钟开始会挂起本 App 的音频会话，
-    /// 结束后必须主动重新激活会话并恢复 AVPlayer，否则表现为"打断后不恢复播放"。
-    /// - began：记录中断前是否在播（只有当时在播，结束才恢复，避免把暂停态误唤醒）
-    /// - ended：仅当系统给出 shouldResume 建议 且 中断前在播时恢复；重设会话类别+激活+play。
+    /// 【v1.1.34】系统音频中断处理重写（对齐音乐插件 audioPlayerEndInterruption:withOptions:
+    /// 与小说插件 handleInterruptionWithNotification:/onInterruptionEnded）：
+    /// 来电/闹钟/别的App前台抢占音频 都会挂起本 App 会话并系统级暂停 AVPlayer。
+    /// 修复四点上一次未覆盖的问题：
+    ///  1) 不再用 shouldResume 作为恢复门槛——别的 App 前台抢占时系统常给 shouldResume=false，
+    ///     若据此拒绝恢复就永远不续播（用户日志只有"中断开始"、无"恢复"正是此因）。改为只要中断前在播就恢复。
+    ///  2) began 时同步 isPlaying=false 并把锁屏速率置 0，否则锁屏仍显示"播放中"，
+    ///     点播放走 toggle 会误判为在播而暂停（"锁屏点播放跳掉"）。
+    ///  3) 多次 began 用 OR 累积，避免第二次 began（日志出现两次）把标志覆盖成 false。
+    ///  4) ended 恢复时重建会话+重新注册媒体键+重写完整锁屏信息+申请后台时间；
+    ///     若中断发生在切集下载阶段导致 player 为 nil，则按 currentURL 重新起播。
     private func handleAudioInterruption(_ note: Notification) {
         guard let info = note.userInfo,
               let typeNum = info[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
         let type = AVAudioSession.InterruptionType(rawValue: typeNum.uintValue)
         switch type {
         case .began:
-            wasPlayingBeforeInterruption = isPlaying
-            AudioFileCache.onLog?("[中断] 音频会话中断开始，中断前播放=\(isPlaying)")
+            // 【v1.1.34】OR 累积：系统可能连发多次 began（真机日志出现两次），
+            // 直接赋值会把第一次的 true 覆盖成第二次的 false。
+            if isPlaying { wasPlayingBeforeInterruption = true }
+            // 同步状态：系统中断会暂停 AVPlayer，但不会改我们的 isPlaying；
+            // 不置 false 会导致锁屏显示播放中、点播放反而暂停。
+            if isPlaying {
+                isPlaying = false
+                BackgroundAudioController.shared.updateProgress(
+                    elapsed: currentTime, duration: duration, isPlaying: false)
+            }
+            AudioFileCache.onLog?("[中断] 音频会话中断开始，中断前播放=\(wasPlayingBeforeInterruption)")
         case .ended:
             let optionNum = info[AVAudioSessionInterruptionOptionKey] as? NSNumber
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionNum?.uintValue ?? 0)
                 .contains(.shouldResume)
-            // 先同步会话状态：中断会令 AVAudioSession 失活，需重设类别并激活，否则 play 无声
+            // 中断令会话失活：先重设类别并激活，否则任何 play 都是无声的
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .default)
             try? session.setActive(true, options: [])
-            if shouldResume && wasPlayingBeforeInterruption, let player, hasMiniTrack, !currentURL.isEmpty {
-                player.play()
-                player.rate = rate
-                isPlaying = true
-                // 恢复后重新写锁屏信息与速率（中断期间锁屏速率可能被系统清零）
-                BackgroundAudioController.shared.updateProgress(
-                    elapsed: currentTime, duration: duration, isPlaying: true)
-                AudioFileCache.onLog?("[中断] 音频会话中断结束，已自动恢复播放")
-            } else {
-                AudioFileCache.onLog?("[中断] 音频会话中断结束，保持暂停（shouldResume=\(shouldResume)，中断前播放=\(wasPlayingBeforeInterruption)）")
-            }
+            let shouldRestore = wasPlayingBeforeInterruption
             wasPlayingBeforeInterruption = false
+            guard shouldRestore else {
+                AudioFileCache.onLog?("[中断] 中断结束，中断前未在播放，保持暂停")
+                return
+            }
+            // 【v1.1.34】关键：不再因 shouldResume=false 拒绝恢复。别的 App 抢占结束、
+            // 来电挂断都属于"中断前在播"，一律恢复（音乐插件正是无条件续播）。
+            Task { @MainActor [weak self] in
+                guard let self, self.hasMiniTrack, !self.currentURL.isEmpty else { return }
+                let bg = BackgroundAudioController.shared
+                bg.activateAudioSessionIfNeeded()
+                bg.registerRemoteCommandsIfNeeded()
+                bg.beginBackgroundTaskIfNeeded()
+                if let player = self.player {
+                    player.play()
+                    player.rate = self.rate
+                    self.isPlaying = true
+                    self.restoreNowPlayingAfterInterruption()
+                    AudioFileCache.onLog?("[中断] 中断结束，已恢复播放（shouldResume=\(shouldResume)，中断前在播→无条件恢复）")
+                } else {
+                    // 中断发生在切集下载/缓冲阶段：player 尚未创建，按当前集重新起播并从记录进度续播
+                    let title = self.currentTitle.hasPrefix("缓冲中") ? (self.currentBookTitle.isEmpty ? "正在播放" : self.currentBookTitle) : self.currentTitle
+                    AudioFileCache.onLog?("[中断] 中断结束，player 未就绪，按当前集重新起播 \(title)")
+                    self.play(url: self.currentURL, title: title, headers: self.headers,
+                              itemID: self.currentItemID, episodeURL: self.currentEpisodeURL,
+                              resumeAt: self.currentTime, coverURL: self.currentCoverURL)
+                }
+            }
         @unknown default:
             break
         }
+    }
+
+    /// 【v1.1.34】中断恢复后重建完整锁屏信息（updateProgress 在 nowPlayingInfo 被系统清空时不会重建），
+    /// 并显式写回播放速率，确保锁屏/控制中心从"暂停"回到"播放"。
+    private func restoreNowPlayingAfterInterruption() {
+        let bg = BackgroundAudioController.shared
+        bg.updateNowPlaying(
+            title: currentTitle, artist: currentPresenter.isEmpty ? nil : currentPresenter, album: nil,
+            duration: duration, elapsed: currentTime, isPlaying: true,
+            coverURL: currentCoverURL.isEmpty ? nil : currentCoverURL, headers: headers)
+        bg.updateProgress(elapsed: currentTime, duration: duration, isPlaying: true)
+    }
+
+    /// 【v1.1.34】锁屏/耳机「播放」键专用：无论当前 isPlaying 状态如何，都确保进入播放。
+    /// 中断后会话可能失活、AVPlayer 被系统暂停但 isPlaying 未同步，toggle 会误判；
+    /// 此方法先激活会话再强制 play，是"锁屏点播放"的稳定路径。
+    public func ensurePlaying() {
+        if isPreparedOnly { resumeFromPrepared(); return }
+        guard let player, !currentURL.isEmpty else { return }
+        BackgroundAudioController.shared.activateAudioSessionIfNeeded()
+        BackgroundAudioController.shared.registerRemoteCommandsIfNeeded()
+        if !isPlaying {
+            player.play()
+            player.rate = rate
+            isPlaying = true
+        }
+        restoreNowPlayingAfterInterruption()
+        AudioFileCache.onLog?("[媒体键] 播放键→ensurePlaying（会话已激活，isPlaying=\(isPlaying)）")
+    }
+
+    /// 【v1.1.34】锁屏/耳机「暂停」键专用：明确暂停，避免走 toggle 时的状态歧义。
+    public func ensurePaused() {
+        guard let player, isPlaying else { return }
+        player.pause()
+        isPlaying = false
+        BackgroundAudioController.shared.updateProgress(elapsed: currentTime, duration: duration, isPlaying: false)
     }
 
     /// 【v1.1.28】摇一摇检测：加速度突变超过阈值即视为一次摇晃，触发定时重新计时。
@@ -621,7 +703,13 @@ public final class AudioPlayerManager: NSObject, ObservableObject {
         if isPreparedOnly { resumeFromPrepared(); return }
         guard let player else { return }
         if isPlaying { player.pause(); isPlaying = false }
-        else { player.play(); isPlaying = true }
+        else {
+            // 【v1.1.34】从暂停转播放前先激活会话：App 被别的音频 App 抢占/中断后会话可能失活，
+            // 直接 play 无声。ensurePlaying 里已含此保护，这里覆盖 UI 内点击 toggle 的路径。
+            BackgroundAudioController.shared.activateAudioSessionIfNeeded()
+            player.play()
+            isPlaying = true
+        }
         // 【v1.1.8】同步锁屏播放/暂停状态与媒体键
         BackgroundAudioController.shared.updateProgress(elapsed: currentTime, duration: duration, isPlaying: isPlaying)
     }
