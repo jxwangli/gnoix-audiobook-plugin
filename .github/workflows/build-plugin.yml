@@ -234,11 +234,13 @@ jobs:
 
           更新说明详见插件内「设置 → 关于与更新说明」。"
           echo "发布 Release $TAG (asset: $ASSET)"
+          # checkout 到子目录 AudioBookPlugin，工作区根无 .git；显式 --repo 避免 gh 依赖 git 目录推断仓库
+          REPO="$GITHUB_REPOSITORY"
           # 幂等：同 tag 若已存在先整体删除再重建，避免残留多个 .gnoixplugin asset
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG 已存在，删除后重建"
-            gh release delete "$TAG" -y
+            gh release delete "$TAG" --repo "$REPO" -y
           fi
-          gh release create "$TAG" "$ASSET" \
+          gh release create "$TAG" "$ASSET" --repo "$REPO" \
             --title "听书 v${VER}" --notes "$NOTES" --latest
           echo "✅ 已发布 $TAG，宿主更新源就绪"
