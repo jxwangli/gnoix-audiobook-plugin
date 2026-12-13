@@ -192,17 +192,47 @@ jobs:
               c = req("POST", "/git/commits", {"message":"init dist","tree":tree0,"parents":[sha0]})
               req("POST", "/git/refs", {"ref":"refs/heads/dist","sha":c["sha"]})
               print("已创建 dist 分支", flush=True)
-          # 上传 blob（Python 读文件，绕过 shell 命令行长度限制）
+          # 上传产物 blob（Python 读文件，绕过 shell 命令行长度限制）
           blob = req("POST", "/git/blobs", {"content": base64.b64encode(raw).decode(), "encoding":"base64"})
           print("blob", blob["sha"][:8], flush=True)
           dist_sha = req("GET", "/git/ref/heads/dist")["object"]["sha"]
           dist_tree = req("GET", f"/git/commits/{dist_sha}")["tree"]["sha"]
           name = f"AudioBookPlugin_v{ver}.gnoixplugin"
+          # 【v1.1.36】对齐官方商店插件的聚合 index.json 更新清单：
+          # 宿主 PluginUpdateService 走已真机验证的「聚合索引」分支(parseCandidate: obj["plugins"])，
+          # downloadURL 用 dist 分支 raw 直链(HTTP 200 无跳转)，sha256/size 基于同一份产物计算，
+          # 宿主 installUpdate 会做 SHA-256 校验，确保下载文件与清单完全一致。
+          import hashlib, datetime
+          digest = hashlib.sha256(raw).hexdigest()
+          now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat()
+          download_url = f"https://raw.githubusercontent.com/{repo}/dist/{name}"
+          index_obj = {
+              "updatedAt": now,
+              "plugins": [{
+                  "id": "audiobook",
+                  "name": "听书",
+                  "filename": name,
+                  "version": ver,
+                  "apiVersion": 1,
+                  "entryClass": "GnoixAudioBookPlugin",
+                  "fileSize": len(raw),
+                  "sha256": digest,
+                  "downloadURL": download_url,
+                  "updatedAt": now,
+                  "changelog": f"v{ver}：对齐商店插件更新机制（聚合 index.json + 直链 + sha256 校验）；修复别的 App 抢占音频后后台不续播/锁屏点播放跳掉。"
+              }]
+          }
+          index_raw = json.dumps(index_obj, ensure_ascii=False, indent=2).encode()
+          idx_blob = req("POST", "/git/blobs", {"content": base64.b64encode(index_raw).decode(), "encoding":"base64"})
+          print("index sha256", digest[:16], "size", len(raw), flush=True)
           new_tree = req("POST", "/git/trees", {"base_tree":dist_tree,
-              "tree":[{"path":name,"mode":"100644","type":"blob","sha":blob["sha"]}]})
-          nc = req("POST", "/git/commits", {"message":f"dist: v{ver}","tree":new_tree["sha"],"parents":[dist_sha]})
+              "tree":[
+                  {"path":name,"mode":"100644","type":"blob","sha":blob["sha"]},
+                  {"path":"index.json","mode":"100644","type":"blob","sha":idx_blob["sha"]}
+              ]})
+          nc = req("POST", "/git/commits", {"message":f"dist: v{ver} (index.json)","tree":new_tree["sha"],"parents":[dist_sha]})
           req("PATCH", "/git/refs/heads/dist", {"sha":nc["sha"]})
-          print(f"✅ 已同步到 dist 分支：{name}", flush=True)
+          print(f"✅ 已同步到 dist 分支：{name} + index.json（商店式更新源就绪）", flush=True)
           PYEOF
 
       # 【v1.1.35】发布 GitHub Release，作为宿主「插件内更新」的数据源：
