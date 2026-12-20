@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-20T08:48:21.685877+08:00",
+  "updatedAt": "2026-12-20T14:04:13.968450+08:00",
   "plugins": [
     {
       "id": "audiobook",
@@ -8,10 +8,10 @@
       "version": "1.1.36",
       "apiVersion": 1,
       "entryClass": "GnoixAudioBookPlugin",
-      "fileSize": 4099210,
-      "sha256": "ef54a9fe3b6f761d01ba915e15ecf5632d7813df5267b97230cc8a1f20319112",
+      "fileSize": 4100597,
+      "sha256": "7cb60b5efbbfc87318e0b72c51cb64beb015be53be3d363dde5aaca8be41bf0a",
       "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.36.gnoixplugin",
-      "updatedAt": "2026-12-20T08:48:21.685877+08:00",
+      "updatedAt": "2026-12-20T14:04:13.968450+08:00",
       "changelog": "v1.1.36：对齐商店插件更新机制（聚合 index.json + 直链 + sha256 校验）；修复别的 App 抢占音频后后台不续播/锁屏点播放跳掉。"
     }
   ]
