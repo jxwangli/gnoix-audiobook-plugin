@@ -53,7 +53,14 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: cn.oily.gnoix.plugin.audiobook
           INFOPLIST_FILE: ../PluginSupport/AudioBookPlugin-Info.plist
           DEFINES_MODULE: YES
-          BUILD_LIBRARY_FOR_DISTRIBUTION: YES
+          # 【v1.1.37】关闭 library evolution：
+          # 1) 插件经 ObjC runtime(NSClassFromString) 加载，不依赖 Swift ABI 稳定；
+          # 2) 官方/签到插件均不带 swiftinterface，宿主 import 的是 GnoixPluginKit(仍 LE=YES)，
+          #    与本插件自身是否 LE 无关；
+          # 3) 根治 Xcode 26.6 在 SwiftSoup(SwiftPM包) + LE + WMO 下验证 module interface
+          #    时的 "build system has crashed"（对照签到插件无 SwiftPM 依赖故从不崩溃）；
+          # 4) 从源头不生成 swiftmodule，配合 pack.sh 剔除，进一步减小体积。
+          BUILD_LIBRARY_FOR_DISTRIBUTION: NO
           SWIFT_VERSION: "5.0"
           IPHONEOS_DEPLOYMENT_TARGET: "16.0"
           TARGETED_DEVICE_FAMILY: "1,2"
