@@ -107,21 +107,40 @@ jobs:
 
       - name: 编译 AudioBookPlugin.framework
         run: |
-          xcodebuild \
-            -project AudioBookPlugin/ci/AudioBookPlugin.xcodeproj \
-            -scheme AudioBookPlugin \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath ./PluginDerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
-            clean build
-          FW=$(find ./PluginDerivedData/Build/Products -type d -name 'AudioBookPlugin.framework' | head -1)
-          if [ -z "$FW" ]; then
-            echo "❌ 未找到 AudioBookPlugin.framework 编译产物（Build/Products 下）"
-            find ./PluginDerivedData -type d -name 'AudioBookPlugin.framework'
+          # Xcode 26.6 的 XCBBuildService 存在间歇性崩溃
+          # ("error: unexpected service error: The Xcode build system has crashed")，
+          # 崩溃发生在 SwiftDriver 启动瞬间、与代码/配置无关（相同配置成功过多次）。
+          # Xcode 报错本身建议 "Build again to continue"，故此处做最多 4 次自动重试，
+          # 每次先清理 derivedData 以确保干净重建。
+          OK=0
+          for attempt in 1 2 3 4; do
+            echo "===== 编译尝试 $attempt/4 ====="
+            rm -rf ./PluginDerivedData
+            set +e
+            xcodebuild \
+              -project AudioBookPlugin/ci/AudioBookPlugin.xcodeproj \
+              -scheme AudioBookPlugin \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath ./PluginDerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+              clean build
+            RC=$?
+            set -e
+            FW=$(find ./PluginDerivedData/Build/Products -type d -name 'AudioBookPlugin.framework' 2>/dev/null | head -1)
+            if [ $RC -eq 0 ] && [ -n "$FW" ]; then
+              echo "✅ 第 $attempt 次编译成功"
+              OK=1
+              break
+            fi
+            echo "⚠️ 第 $attempt 次编译失败 (rc=$RC, framework=$FW)，准备重试"
+            [ $attempt -lt 4 ] && sleep 10
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "❌ 4 次编译均失败（Xcode build service 持续崩溃）"
             exit 1
           fi
           echo "✅ AudioBookPlugin.framework 已就绪：$FW"
