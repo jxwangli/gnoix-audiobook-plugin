@@ -24,6 +24,17 @@ mkdir -p "$PKG"
 cp -R "$PLUGIN_FW" "$PKG/AudioBookPlugin.framework"
 echo "✅ 已放入 AudioBookPlugin.framework"
 
+# 【v1.1.37】体积优化：剔除运行时用不到的编译元数据与调试符号。
+# 宿主加载只依赖：Mach-O 二进制 + Info.plist + manifest.json；
+# 入口类 GnoixAudioBookPlugin 由 ObjC runtime 注册（SWIFT_CLASS_NAMED），
+# strip 本地符号不影响 NSClassFromString 查找。官方三插件均不带这些文件。
+FW="$PKG/AudioBookPlugin.framework"
+# 1a. 删除 swiftmodule / swiftinterface / Headers（跨模块分发才用，插件不对外暴露 API）
+rm -rf "$FW/Modules" "$FW/Headers"
+# 1b. 删除可能存在的 dSYM 调试符号包
+find "$PKG" -maxdepth 2 -name '*.dSYM' -type d -exec rm -rf {} + 2>/dev/null || true
+echo "✅ 已剔除 Modules/Headers/dSYM（编译元数据，运行时不需要）"
+
 # 2. 确认 framework 可执行文件真实存在，并据此修正 manifest.binaryPath
 EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
   "$PKG/AudioBookPlugin.framework/Info.plist" 2>/dev/null || echo "")
@@ -37,6 +48,18 @@ if [[ ! -f "$PKG/AudioBookPlugin.framework/$EXE" ]]; then
   exit 1
 fi
 echo "✅ framework 可执行文件：$EXE"
+
+# 2b.【v1.1.37】strip 本地调试符号（Swift 未 strip 时符号表可达 6MB+）。
+# -x 仅移除本地（非外部）符号，保留动态库加载所需的外部符号与 ObjC 类元数据，
+# 因此 NSClassFromString("GnoixAudioBookPlugin") 仍可找到入口，宿主加载不受影响。
+BIN="$FW/$EXE"
+if command -v strip >/dev/null 2>&1; then
+  BEFORE=$(stat -f%z "$BIN" 2>/dev/null || stat -c%s "$BIN")
+  strip -x "$BIN" 2>/dev/null && echo "✅ strip -x 完成：$((BEFORE/1024))KB → $(( $(stat -f%z "$BIN" 2>/dev/null || stat -c%s "$BIN")/1024 ))KB" \
+    || echo "⚠️ strip 失败，保留原二进制（不影响功能）"
+else
+  echo "⚠️ 未找到 strip，跳过（不影响功能）"
+fi
 
 # 3. 生成 manifest.json（binaryPath 指向包内真实可执行文件，相对于包根目录）
 python3 - "$ROOT/manifest.json" "$PKG/manifest.json" "$EXE" <<'PY'
