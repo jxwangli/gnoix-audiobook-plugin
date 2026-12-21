@@ -114,10 +114,9 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath ./PluginDerivedData \
-            -jobs 1 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            BUILD_LIBRARY_FOR_DISTRIBUTION=NO \
+            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
             clean build
           FW=$(find ./PluginDerivedData/Build/Products -type d -name 'AudioBookPlugin.framework' | head -1)
           if [ -z "$FW" ]; then
