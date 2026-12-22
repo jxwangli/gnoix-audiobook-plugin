@@ -22,10 +22,10 @@ jobs:
   # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
   # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    # macos-latest(26.7.3/Xcode 26.6) 的 XCBBuildService 自 12-21 中午起稳定崩溃
-    # （签到插件同期同样失败，与代码无关）；macos-15-intel 交叉编译中断、macos-14 已退役。
-    # 换用原生 arm64 + Xcode 16.x 的 macos-15，绕开 26.6 build service 且保持 arm64 产物与 ABI。
-    runs-on: macos-15
+    # 已验证：macos-latest(Xcode 26.6)、macos-15/15-intel(Xcode 16.4)、macos-14 均在
+    # SwiftDriver AudioBookPlugin 启动瞬间崩溃，且签到插件同期同样失败 → GitHub 侧 runner 故障，
+    # 与代码/配置无关。恢复历史上成功产出 61 次的 macos-latest 基线，靠每小时自动重试等恢复。
+    runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
