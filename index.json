@@ -1,18 +1,18 @@
 {
-  "updatedAt": "2026-12-22T22:06:18.064017+08:00",
+  "updatedAt": "2026-12-23T07:15:31.186615+08:00",
   "plugins": [
     {
       "id": "audiobook",
       "name": "听书",
-      "filename": "AudioBookPlugin_v1.1.38.gnoixplugin",
-      "version": "1.1.38",
+      "filename": "AudioBookPlugin_v1.1.39.gnoixplugin",
+      "version": "1.1.39",
       "apiVersion": 1,
       "entryClass": "GnoixAudioBookPlugin",
-      "fileSize": 2808946,
-      "sha256": "5a7a6ec2e98a3cbf618afb71293e72eeba9b02151d324e4858815664b9b2917d",
-      "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.38.gnoixplugin",
-      "updatedAt": "2026-12-22T22:06:18.064017+08:00",
-      "changelog": "v1.1.38：对齐商店插件更新机制（聚合 index.json + 直链 + sha256 校验）；修复别的 App 抢占音频后后台不续播/锁屏点播放跳掉。"
+      "fileSize": 2808315,
+      "sha256": "da8ea1e1e894152c4fc6d6ae6e347a7ec72e4857bf2876c706c1ce5a8b443a0d",
+      "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.39.gnoixplugin",
+      "updatedAt": "2026-12-23T07:15:31.186615+08:00",
+      "changelog": "v1.1.39：修复设置页最下面几个设置点不开——14 个分组卡片不再共享 @State Set 绑定，改为各自持有 @State isExpanded、LazyVStack 改 VStack、跳转行改为整行可点；对齐 5.8.1 可折叠分组卡片设置页。"
     }
   ]
 }
