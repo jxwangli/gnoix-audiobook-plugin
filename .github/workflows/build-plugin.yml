@@ -22,10 +22,8 @@ jobs:
   # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
   # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    # 【新尝试】改用大规格 xlarge runner：CPU/内存翻倍、队列更空，可显著降低
-    # Xcode 26.6 XCBBuildService 在 SwiftDriver 启动瞬间的崩溃概率（标准 runner 已连续失败 20+ 次）。
-    # 正确标签为 macos-26-xlarge（macos-latest-xlarge 不存在）；产物仍为 arm64 iOS framework，ABI 一致。
-    runs-on: macos-26-xlarge
+    # 保持历史成功 61 次的 macos-latest 基线；编译崩溃改由 ci/direct_compile.sh 直编兜底绕过 XCBBuildService。
+    runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
@@ -127,7 +125,6 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
-              SWIFT_WHOLE_MODULE_OPTIMIZATION=NO \
               clean build
             RC=$?
             set -e
@@ -141,8 +138,13 @@ jobs:
             [ $attempt -lt 3 ] && sleep 10
           done
           if [ "$OK" -ne 1 ]; then
-            echo "❌ 3 次编译均失败（当前 runner 的 Xcode build service 崩溃，需换 runner 重试）"
-            exit 1
+            echo "⚠️ 3 次 xcodebuild 均因 XCBBuildService 崩溃，启用直编兜底（绕过 build service，直接 swiftc + clang）"
+            bash AudioBookPlugin/ci/direct_compile.sh "$GITHUB_WORKSPACE"
+            FW=$(find ./PluginDerivedData/Build/Products -type d -name 'AudioBookPlugin.framework' 2>/dev/null | head -1)
+            if [ -z "$FW" ] || [ ! -f "$FW/AudioBookPlugin" ]; then
+              echo "❌ 直编兜底也未产出 AudioBookPlugin.framework"
+              exit 1
+            fi
           fi
           echo "✅ AudioBookPlugin.framework 已就绪：$FW"
           echo "PLUGIN_FW=$FW" >> $GITHUB_ENV
