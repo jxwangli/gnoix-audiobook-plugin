@@ -247,7 +247,7 @@ jobs:
                   "sha256": digest,
                   "downloadURL": download_url,
                   "updatedAt": now,
-                  "changelog": f"v{ver}：对齐商店插件更新机制（聚合 index.json + 直链 + sha256 校验）；修复别的 App 抢占音频后后台不续播/锁屏点播放跳掉。"
+                  "changelog": f"v{ver}：修复设置页最下面几个设置点不开——14 个分组卡片不再共享 @State Set 绑定，改为各自持有 @State isExpanded、LazyVStack 改 VStack、跳转行改为整行可点；对齐 5.8.1 可折叠分组卡片设置页。"
               }]
           }
           index_raw = json.dumps(index_obj, ensure_ascii=False, indent=2).encode()

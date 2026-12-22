@@ -1,12 +1,16 @@
 import SwiftUI
 import GnoixPluginKit
 
-/// 【v1.1.38】设置页：按 5.8.1 SettingsScreen 重做——可折叠分组卡片。
+/// 【v1.1.39】设置页：按 5.8.1 SettingsScreen 重做——可折叠分组卡片。
 /// 首屏 9 个分组的标题/顺序/副标题摘要与 5.8.1 完全一致（默认全部折叠，点按展开），
 /// 视觉对齐官方的「圆角白卡片 + 标题 + 灰色摘要 + 右侧下拉箭头」：
 ///   听书统计 / 外观 / 播放 / 搜索 / 内置源 / 电子书朗读 / 网盘 / 云同步 / MCP 插件开发
 /// 框架限制组（电子书朗读/网盘/云同步/MCP）展开后给出明确说明，不虚报功能；
 /// 插件特有功能（账号/书签/下载管理/数据/关于）作为附加分组附在末尾，保证入口不丢。
+/// 【v1.1.39】修复「最下面几个设置点不开」：改为每个卡片自持 @State isExpanded，
+/// 不再让 14 个卡片共享 @State expanded: Set<String> 的 @Binding（滚动到底部后
+/// 点击触发 withAnimation 改共享集合→body 重算→LazyVStack 重建 cell→手势被吞）；
+/// 同时 LazyVStack 改 VStack，跳转行改为整行可点的 SettingNavRow。
 struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettingsStore
     @EnvironmentObject private var registry: SourceRegistry
@@ -14,7 +18,6 @@ struct SettingsView: View {
     @EnvironmentObject private var bookmarks: BookmarksStore
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var stats: ListenStatsStore   // 【v1.1.38】听书统计摘要
-    @State private var expanded: Set<String> = []
     @State private var showClearConfirm = false
     @State private var showClearRecordsConfirm = false
     @State private var cacheSize: Double = 0
@@ -33,85 +36,62 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                VStack(spacing: 12) {
                     // 1. 听书统计
-                    SettingGroupCard(id: "stats", title: "听书统计", subtitle: statsSubtitle,
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "听书统计", subtitle: statsSubtitle) {
                         statsContent
                     }
                     // 2. 外观
-                    SettingGroupCard(id: "appearance", title: "外观",
-                                     subtitle: "主题、强调色、应用图标、底部标签顺序",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "外观",
+                                     subtitle: "主题、强调色、应用图标、底部标签顺序") {
                         appearanceContent
                     }
                     // 3. 播放
-                    SettingGroupCard(id: "playback", title: "播放",
-                                     subtitle: "自动下一集、打开即播、预缓存、定时渐弱、跳过静音、…",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "播放",
+                                     subtitle: "自动下一集、打开即播、预缓存、定时渐弱、跳过静音、…") {
                         playbackContent
                     }
                     // 4. 搜索
-                    SettingGroupCard(id: "search", title: "搜索",
-                                     subtitle: "同时搜索的源、超时",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "搜索",
+                                     subtitle: "同时搜索的源、超时") {
                         searchContent
                     }
                     // 5. 内置源
-                    SettingGroupCard(id: "builtin", title: "内置源",
-                                     subtitle: "我的电台、本地文件",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "内置源",
+                                     subtitle: "我的电台、本地文件") {
                         builtinContent
                     }
                     // 6. 电子书朗读（框架限制）
-                    SettingGroupCard(id: "ebook", title: "电子书朗读",
-                                     subtitle: "电子书文件夹、朗读引擎、声音、语速、净化、词典、分章规则",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "电子书朗读",
+                                     subtitle: "电子书文件夹、朗读引擎、声音、语速、净化、词典、分章规则") {
                         limitNote("EPUB 全屏阅读器与系统/Edge 朗读需要独立 App 的文档排版引擎与系统朗读权限，宿主插件框架未开放，故插件内不可用。")
                     }
                     // 7. 网盘（框架限制）
-                    SettingGroupCard(id: "cloudDrive", title: "网盘",
-                                     subtitle: "夸克、百度、阿里、115、天翼、WebDAV",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "网盘",
+                                     subtitle: "夸克、百度、阿里、115、天翼、WebDAV") {
                         limitNote("网盘 OAuth、WebDAV / SMB 需要系统 Cookie 共享、文件提供者与协议栈权限，宿主插件框架未开放，故插件内不可用。听书源仍可通过「插件」页导入。")
                     }
                     // 8. 云同步（框架限制）
-                    SettingGroupCard(id: "sync", title: "云同步",
-                                     subtitle: "未开启",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "云同步",
+                                     subtitle: "未开启") {
                         limitNote("云同步依赖官方服务端账号体系，插件内未开启。你的书架、播放记录与书签均保存在本机。")
                     }
                     // 9. MCP 插件开发（框架限制）
-                    SettingGroupCard(id: "mcp", title: "MCP 插件开发",
-                                     subtitle: "局域网连接 AI、调试和安装插件",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "MCP 插件开发",
+                                     subtitle: "局域网连接 AI、调试和安装插件") {
                         limitNote("MCP 需独立进程监听局域网端口，宿主插件框架仅开放受限能力，故插件内不可用。调试信息可在末尾「关于与更新」的运行日志中查看。")
                     }
 
                     // —— 以下为插件必需功能，保证入口不丢 ——
-                    SettingGroupCard(id: "account", title: "账号与登录",
-                                     subtitle: "书源账号、网页验证",
-                                     expanded: $expanded) {
-                        SettingRow {
-                            NavigationLink { AccountsView() } label: {
-                                Label("账号与登录", systemImage: "person.crop.circle")
-                            }
-                        }
+                    SettingGroupCard(title: "账号与登录",
+                                     subtitle: "书源账号、网页验证") {
+                        SettingNavRow(title: "账号与登录", icon: "person.crop.circle") { AccountsView() }
                     }
-                    SettingGroupCard(id: "libraryTools", title: "书签与下载管理",
-                                     subtitle: "书签、已下载、缓存上限",
-                                     expanded: $expanded) {
-                        SettingRow {
-                            NavigationLink { BookmarksView() } label: {
-                                Label("书签", systemImage: "bookmark")
-                            }
-                        }
+                    SettingGroupCard(title: "书签与下载管理",
+                                     subtitle: "书签、已下载、缓存上限") {
+                        SettingNavRow(title: "书签", icon: "bookmark") { BookmarksView() }
                         Divider().padding(.leading, 16)
-                        SettingRow {
-                            NavigationLink { DownloadsView() } label: {
-                                Label("下载管理", systemImage: "square.and.arrow.down")
-                            }
-                        }
+                        SettingNavRow(title: "下载管理", icon: "square.and.arrow.down") { DownloadsView() }
                         Divider().padding(.leading, 16)
                         SettingRow {
                             Picker("缓存上限", selection: Binding(get: { settings.cacheLimitMB },
@@ -124,29 +104,22 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    SettingGroupCard(id: "health", title: "书源健康",
-                                     subtitle: "失败统计、一键测活",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "书源健康",
+                                     subtitle: "失败统计、一键测活") {
                         healthContent
                     }
-                    SettingGroupCard(id: "data", title: "数据",
-                                     subtitle: "清理缓存、删除播放记录",
-                                     expanded: $expanded) {
+                    SettingGroupCard(title: "数据",
+                                     subtitle: "清理缓存、删除播放记录") {
                         dataContent
                     }
-                    SettingGroupCard(id: "about", title: "关于与更新",
-                                     subtitle: "版本 1.1.38 · 更新说明 · 运行日志",
-                                     expanded: $expanded) {
-                        SettingRow {
-                            NavigationLink { AboutView() } label: {
-                                Label("关于与更新说明", systemImage: "info.circle")
-                            }
-                        }
+                    SettingGroupCard(title: "关于与更新",
+                                     subtitle: "版本 1.1.39 · 更新说明 · 运行日志") {
+                        SettingNavRow(title: "关于与更新说明", icon: "info.circle") { AboutView() }
                         Divider().padding(.leading, 16)
                         SettingRow {
                             Text("版本")
                             Spacer()
-                            Text("1.1.38").fontWeight(.semibold).foregroundColor(.orange)
+                            Text("1.1.39").fontWeight(.semibold).foregroundColor(.orange)
                         }
                     }
                 }
@@ -188,11 +161,7 @@ struct SettingsView: View {
                 }
             }
             Divider().padding(.leading, 16)
-            SettingRow {
-                NavigationLink { StatsView() } label: {
-                    Label("完整收听统计", systemImage: "chart.bar")
-                }
-            }
+            SettingNavRow(title: "完整收听统计", icon: "chart.bar") { StatsView() }
         }
     }
 
@@ -359,24 +328,16 @@ struct SettingsView: View {
                         value: Binding(get: { settings.searchTimeout }, set: settings.setTimeout), in: 3...30, step: 1)
             }
             rowDivider
-            SettingRow {
-                NavigationLink { PluginsView() } label: {
-                    Label("听书源插件管理", systemImage: "puzzlepiece.extension")
-                }
-            }
+            SettingNavRow(title: "听书源插件管理", icon: "puzzlepiece.extension") { PluginsView() }
         }
     }
 
     // —— 5. 内置源（对齐 5.8.1 内置源组） ——
     private var builtinContent: some View {
         VStack(spacing: 0) {
-            SettingRow {
-                NavigationLink { RadioView() } label: { Label("我的电台", systemImage: "radio") }
-            }
+            SettingNavRow(title: "我的电台", icon: "radio") { RadioView() }
             rowDivider
-            SettingRow {
-                NavigationLink { LocalFilesView() } label: { Label("本地文件", systemImage: "folder") }
-            }
+            SettingNavRow(title: "本地文件", icon: "folder") { LocalFilesView() }
         }
     }
 
@@ -482,31 +443,25 @@ struct SettingsView: View {
 }
 
 /// 5.8.1 风格可折叠分组卡片：圆角白底 + 标题 + 灰色摘要 + 右侧下拉箭头。
+/// 【v1.1.39】每个卡片自持 @State isExpanded，不再共享 @Binding Set<String>：
+/// 彻底避免底部卡片点击时改共享集合→body 重算→容器重建→手势被吞导致「最下面几个点不开」。
 private struct SettingGroupCard<Content: View>: View {
-    let id: String
     let title: String
     let subtitle: String
-    @Binding var expanded: Set<String>
+    @State private var isExpanded = false
     @ViewBuilder let content: () -> Content
 
-    init(id: String, title: String, subtitle: String,
-         expanded: Binding<Set<String>>,
+    init(title: String, subtitle: String,
          @ViewBuilder content: @escaping () -> Content) {
-        self.id = id
         self.title = title
         self.subtitle = subtitle
-        self._expanded = expanded
         self.content = content
     }
-
-    private var isOpen: Bool { expanded.contains(id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    if isOpen { expanded.remove(id) } else { expanded.insert(id) }
-                }
+                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -517,20 +472,45 @@ private struct SettingGroupCard<Content: View>: View {
                     Image(systemName: "chevron.down")
                         .font(.caption.bold())
                         .foregroundColor(.secondary)
-                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if isOpen {
+            if isExpanded {
                 Divider().padding(.leading, 16)
                 content().padding(.vertical, 4)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground))
         .cornerRadius(12)
+    }
+}
+
+/// 【v1.1.39】整行可点的跳转行：NavigationLink 自身撑满整行 + contentShape(Rectangle)，
+/// 避免嵌套在 SettingRow 的 HStack/frame 中时点击区域只剩文字、看着像「点不开」。
+private struct SettingNavRow<Destination: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink { destination() } label: {
+            HStack(spacing: 10) {
+                Label(title, systemImage: icon)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
