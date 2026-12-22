@@ -8,9 +8,9 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
-  # macOS runner 偶发排队故障：每小时自动重试一次，恢复后自动产出插件包
+  # macOS runner 偶发排队/崩溃故障：每 20 分钟自动重试一次，撞上健康 runner 即产出插件包
   schedule:
-    - cron: '0 * * * *'
+    - cron: '*/20 * * * *'
 
 # dist 同步步骤需要写仓库内容
 permissions:
@@ -22,10 +22,10 @@ jobs:
   # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
   # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    # 已验证：macos-latest(Xcode 26.6)、macos-15/15-intel(Xcode 16.4)、macos-14 均在
-    # SwiftDriver AudioBookPlugin 启动瞬间崩溃，且签到插件同期同样失败 → GitHub 侧 runner 故障，
-    # 与代码/配置无关。恢复历史上成功产出 61 次的 macos-latest 基线，靠每小时自动重试等恢复。
-    runs-on: macos-latest
+    # 【新尝试】改用大规格 xlarge runner：CPU/内存翻倍、队列更空，可显著降低
+    # Xcode 26.6 XCBBuildService 在 SwiftDriver 启动瞬间的崩溃概率（标准 runner 已连续失败 20+ 次）。
+    # 产物仍为 arm64 iOS framework，ABI 与宿主一致。
+    runs-on: macos-latest-xlarge
     timeout-minutes: 45
 
     steps:
