@@ -1,8 +1,7 @@
 import SwiftUI
-import UIKit
 import UniformTypeIdentifiers
 
-/// 插件页：导入/删除/启用 ssts ZIP 源插件，查看日志（对齐 ssts 的插件页）
+/// 插件页：导入/删除/启用 ssts ZIP 源插件（调试日志已移至设置页「运行日志」分组）
 struct PluginsView: View {
     @EnvironmentObject private var registry: SourceRegistry
     @State private var showFileImporter = false
@@ -44,18 +43,6 @@ struct PluginsView: View {
                         }
                     }
                     if registry.allSources.isEmpty { Text("导入插件后这里会显示源").foregroundColor(.secondary) }
-                }
-
-                Section("调试日志（\(registry.logs.count)）") {
-                    if registry.logs.isEmpty {
-                        Text("暂无日志。到发现页点开任意书源后，日志会显示在这里。").font(.caption2).foregroundColor(.secondary)
-                    } else {
-                        ForEach(registry.logs, id: \.self) { line in
-                            Text(line).font(.caption2).monospaced().textSelection(.enabled)
-                        }
-                        Button("清空日志") { registry.clearLogs() }
-                        Button("复制全部日志") { UIPasteboard.general.string = registry.logs.joined(separator: "\n") }
-                    }
                 }
             }
             .navigationTitle("插件")

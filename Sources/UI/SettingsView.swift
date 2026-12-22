@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import GnoixPluginKit
 
 /// 【v1.1.39】设置页：按 5.8.1 SettingsScreen 重做——可折叠分组卡片。
@@ -121,6 +122,11 @@ struct SettingsView: View {
                             Spacer()
                             Text("1.1.39").fontWeight(.semibold).foregroundColor(.orange)
                         }
+                    }
+                    // 【v1.1.39】调试日志由插件页移入设置页，展开直接查看/清空/复制
+                    SettingGroupCard(title: "运行日志",
+                                     subtitle: "\(registry.logs.count) 条 · 清空 / 复制全部") {
+                        logsContent
                     }
                 }
                 .padding(.horizontal, 16)
@@ -433,6 +439,32 @@ struct SettingsView: View {
         }
     }
 
+    // —— 运行日志（从插件页移入设置页） ——
+    private var logsContent: some View {
+        VStack(spacing: 0) {
+            if registry.logs.isEmpty {
+                SettingRow {
+                    Text("暂无日志。到发现页点开任意书源后，日志会显示在这里。")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+            } else {
+                ForEach(Array(registry.logs.enumerated()), id: \.offset) { _, line in
+                    SettingRow {
+                        Text(line).font(.caption2).monospaced().textSelection(.enabled)
+                    }
+                    rowDivider
+                }
+                SettingRow {
+                    HStack(spacing: 12) {
+                        Button("清空日志") { registry.clearLogs() }
+                        Spacer()
+                        Button("复制全部日志") { UIPasteboard.general.string = registry.logs.joined(separator: "\n") }
+                    }
+                }
+            }
+        }
+    }
+
     private var rowDivider: some View { Divider().padding(.leading, 16) }
 
     private func limitNote(_ text: String) -> some View {
@@ -496,6 +528,13 @@ private struct SettingNavRow<Destination: View>: View {
     let title: String
     let icon: String
     @ViewBuilder let destination: () -> Destination
+
+    init(title: String, icon: String,
+         @ViewBuilder destination: @escaping () -> Destination) {
+        self.title = title
+        self.icon = icon
+        self.destination = destination
+    }
 
     var body: some View {
         NavigationLink { destination() } label: {
