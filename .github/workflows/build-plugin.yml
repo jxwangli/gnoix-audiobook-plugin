@@ -127,6 +127,7 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+              SWIFT_WHOLE_MODULE_OPTIMIZATION=NO \
               clean build
             RC=$?
             set -e
