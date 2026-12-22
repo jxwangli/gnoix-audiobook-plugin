@@ -9,8 +9,6 @@ WS="${1:-$PWD}"
 CI_DIR="$WS/AudioBookPlugin/ci"
 XCODE=$(xcode-select -p | sed 's#/Contents/Developer##')
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-SWIFTC_BIN=$(xcrun --find swiftc)
-CLANG_BIN=$(xcrun --find clang)
 
 echo "直编兜底：WS=$WS XCODE=$XCODE SDK=$SDK"
 
@@ -35,15 +33,13 @@ for t in AudioBookPlugin SwiftSoup ZIPFoundation; do
 done
 
 # 2) 直接 swiftc 编译（跳过 XCBBuildService / SwiftDriver 调度）
+# 模板中的工具链路径在 render 后已是绝对路径（$XCODE/Contents/Developer/Toolchains/...），无需再替换
 SWIFTC_CMD=$(render "$CI_DIR/cmd_swiftc.tpl")
-# 用实际工具链绝对路径替换模板中的 swiftc 路径
-SWIFTC_CMD=${SWIFTC_CMD/"$XCODE/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"/"$SWIFTC_BIN"}
 echo "===== 直编 swiftc ====="
 bash -c "$SWIFTC_CMD"
 
 # 3) 直接 clang 链接成 AudioBookPlugin.framework/AudioBookPlugin
 LD_CMD=$(render "$CI_DIR/cmd_ld.tpl")
-LD_CMD=${LD_CMD/"$XCODE/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"/"$CLANG_BIN"}
 echo "===== 直编 clang 链接 ====="
 bash -c "$LD_CMD"
 
