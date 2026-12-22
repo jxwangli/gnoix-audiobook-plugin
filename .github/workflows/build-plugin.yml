@@ -107,8 +107,8 @@ jobs:
           # Xcode 报错本身建议 "Build again to continue"，故此处做最多 4 次自动重试，
           # 每次先清理 derivedData 以确保干净重建。
           OK=0
-          for attempt in 1 2 3 4 5 6 7 8; do
-            echo "===== 编译尝试 $attempt/8 ====="
+          for attempt in 1 2 3; do
+            echo "===== 编译尝试 $attempt/3 ====="
             # 清理上一次崩溃残留的 build service / swift 前端进程与模块缓存
             pkill -x XCBBuildService 2>/dev/null || true
             pkill -x swift-frontend 2>/dev/null || true
@@ -134,10 +134,10 @@ jobs:
               break
             fi
             echo "⚠️ 第 $attempt 次编译失败 (rc=$RC, framework=$FW)，准备重试"
-            [ $attempt -lt 8 ] && sleep 20
+            [ $attempt -lt 3 ] && sleep 10
           done
           if [ "$OK" -ne 1 ]; then
-            echo "❌ 8 次编译均失败（Xcode build service 持续崩溃）"
+            echo "❌ 3 次编译均失败（当前 runner 的 Xcode build service 崩溃，需换 runner 重试）"
             exit 1
           fi
           echo "✅ AudioBookPlugin.framework 已就绪：$FW"
