@@ -17,18 +17,11 @@ permissions:
   contents: write
 
 jobs:
-  # 快速探针：秒级验证 macOS runner 是否可分配（不跑编译，仅判断调度是否恢复）
-  runner-probe:
-    runs-on: macos-latest
-    timeout-minutes: 5
-    steps:
-      - name: runner 可用性探针
-        run: |
-          echo "✅ macOS runner 已成功分配：$(sw_vers -productVersion) / $(uname -m)"
-          xcodebuild -version | head -2
-
+  # 【v1.1.38 CI 可靠性】原 runner-probe 是独立 job：它 5 秒就能抢到 runner，
+  # 但 build 作为 needs 的第二个 job 需再排一次队，在 macOS arm64 容量紧张时
+  # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
+  # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    needs: runner-probe
     runs-on: macos-latest       # macos-13 Intel runner 已被 GitHub 退役，全部排队超时；改回主推的 ARM runner
     timeout-minutes: 45
 
@@ -38,8 +31,9 @@ jobs:
         with:
           path: AudioBookPlugin
 
-      - name: 选择 Xcode
+      - name: 选择 Xcode 并确认 runner
         run: |
+          echo "✅ macOS runner 已分配：$(sw_vers -productVersion) / $(uname -m)"
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
 
