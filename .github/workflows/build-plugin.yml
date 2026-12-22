@@ -27,8 +27,9 @@ jobs:
   # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
   # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    # 保持历史成功 61 次的 macos-latest 基线；编译崩溃改由 ci/direct_compile.sh 直编兜底绕过 XCBBuildService。
-    runs-on: macos-latest
+    # 【新尝试】xcode-27 是 GitHub 新 GA 的 arm64 镜像（全新 Xcode 27 build service，
+    # 与持续崩溃的 26.6 不同，且新标签排队较少）；若仍失败则直编兜底 ci/direct_compile.sh 接管。
+    runs-on: xcode-27
     timeout-minutes: 45
 
     steps:
