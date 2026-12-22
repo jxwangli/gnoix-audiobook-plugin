@@ -1,18 +1,18 @@
 {
-  "updatedAt": "2026-12-21T20:51:48.617731+08:00",
+  "updatedAt": "2026-12-22T22:06:18.064017+08:00",
   "plugins": [
     {
       "id": "audiobook",
       "name": "听书",
-      "filename": "AudioBookPlugin_v1.1.37.gnoixplugin",
-      "version": "1.1.37",
+      "filename": "AudioBookPlugin_v1.1.38.gnoixplugin",
+      "version": "1.1.38",
       "apiVersion": 1,
       "entryClass": "GnoixAudioBookPlugin",
-      "fileSize": 2879207,
-      "sha256": "aab12e3684bd10cb34ad78c59315fe9f7859d4009321e893c9b7d5a969810ac9",
-      "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.37.gnoixplugin",
-      "updatedAt": "2026-12-21T20:51:48.617731+08:00",
-      "changelog": "v1.1.37：体积优化——剔除 swiftmodule/Headers/dSYM 编译元数据，二进制 strip -x 去掉约6MB本地调试符号（入口类走 ObjC runtime 注册不受影响，对齐官方插件），包体积约3.9MB→约2.75MB。"
+      "fileSize": 2808946,
+      "sha256": "5a7a6ec2e98a3cbf618afb71293e72eeba9b02151d324e4858815664b9b2917d",
+      "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.38.gnoixplugin",
+      "updatedAt": "2026-12-22T22:06:18.064017+08:00",
+      "changelog": "v1.1.38：对齐商店插件更新机制（聚合 index.json + 直链 + sha256 校验）；修复别的 App 抢占音频后后台不续播/锁屏点播放跳掉。"
     }
   ]
 }
