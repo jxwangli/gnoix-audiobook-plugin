@@ -22,7 +22,10 @@ jobs:
   # 反复排队 15 分钟被取消（探针秒过、编译永远开始不了）。
   # 现合并为单一 build job：一次抢到 runner 即直接开编，避免二次排队。
   build:
-    runs-on: macos-latest       # macos-13 Intel runner 已被 GitHub 退役，全部排队超时；改回主推的 ARM runner
+    # 【v1.1.38】macos-latest(26.7.3/Xcode 26.6) 的 XCBBuildService 在 SwiftDriver 启动瞬间
+    # 稳定崩溃（连 v1.1.37 旧代码也崩，与代码无关）。改用 macos-15-intel（Xcode 16.x，
+    # 不同 build service），iOS 设备产物仍为 arm64，且宿主与插件在同一 runner 编译 ABI 一致。
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
