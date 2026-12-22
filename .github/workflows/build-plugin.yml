@@ -8,9 +8,14 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
-  # macOS runner 偶发排队/崩溃故障：每 20 分钟自动重试一次，撞上健康 runner 即产出插件包
+  # macOS runner 偶发排队/崩溃故障：每 10 分钟自动重试一次，撞上健康 runner 即产出插件包
   schedule:
-    - cron: '*/20 * * * *'
+    - cron: '*/10 * * * *'
+
+# 同一并发组只保留最新排队 run，避免多个 queued run 堆积互相抢占有限的 macOS runner
+concurrency:
+  group: audiobook-plugin-build
+  cancel-in-progress: false
 
 # dist 同步步骤需要写仓库内容
 permissions:
