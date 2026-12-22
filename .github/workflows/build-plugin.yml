@@ -24,8 +24,8 @@ jobs:
   build:
     # 【新尝试】改用大规格 xlarge runner：CPU/内存翻倍、队列更空，可显著降低
     # Xcode 26.6 XCBBuildService 在 SwiftDriver 启动瞬间的崩溃概率（标准 runner 已连续失败 20+ 次）。
-    # 产物仍为 arm64 iOS framework，ABI 与宿主一致。
-    runs-on: macos-latest-xlarge
+    # 正确标签为 macos-26-xlarge（macos-latest-xlarge 不存在）；产物仍为 arm64 iOS framework，ABI 一致。
+    runs-on: macos-26-xlarge
     timeout-minutes: 45
 
     steps:
