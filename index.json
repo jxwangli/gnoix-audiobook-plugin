@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-23T07:54:08.428100+08:00",
+  "updatedAt": "2026-12-24T04:11:41.332894+08:00",
   "plugins": [
     {
       "id": "audiobook",
@@ -9,9 +9,9 @@
       "apiVersion": 1,
       "entryClass": "GnoixAudioBookPlugin",
       "fileSize": 2809949,
-      "sha256": "768f7407aa778f94514b4d6fc30736f257a8386feea8e5a81cf3c9119ed95545",
+      "sha256": "10e9e796409de364c48ea8e8905c19bf17aa42ecd2130e78a519bf0226a91dad",
       "downloadURL": "https://raw.githubusercontent.com/jxwangli/gnoix-audiobook-plugin/dist/AudioBookPlugin_v1.1.39.gnoixplugin",
-      "updatedAt": "2026-12-23T07:54:08.428100+08:00",
+      "updatedAt": "2026-12-24T04:11:41.332894+08:00",
       "changelog": "v1.1.39：修复设置页最下面几个设置点不开——14 个分组卡片不再共享 @State Set 绑定，改为各自持有 @State isExpanded、LazyVStack 改 VStack、跳转行改为整行可点；对齐 5.8.1 可折叠分组卡片设置页。"
     }
   ]
